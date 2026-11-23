@@ -567,7 +567,24 @@ end
 # partner. The histories hold at most m + 1 columns, each with the iterates
 # and residuals of the relaxed fields on the footprint and the trace once.
 # The least-squares problem is solved by QR of ΔT, dropping the oldest column
-# while the condition number of R exceeds ANDERSON_CONDITION_LIMIT. Without a
+# while the condition number of R exceeds ANDERSON_CONDITION_LIMIT (the default
+# `anderson truncation: condition`). Under `anderson truncation: svd` the
+# history is cut instead by the effective rank (Sambataro and Tezaur, Sec. 3.3,
+# "SVD memory adaptation") of the differences anchored at the newest column,
+# D = [t_1 - t_k, ..., t_{k-1} - t_k] (their eq. 28), which this truncation
+# uses for the solve as well: with σ_1 ≥ σ_2 ≥ ... the singular values of D,
+# r_ϵ counts those above ϵ σ_1 (ϵ = `anderson svd threshold`); when r_ϵ is
+# less than the number of differences, only the newest r_ϵ + 1 columns are
+# kept, whichever directions the large singular values belong to, and the
+# kept D is not tested again. Then γ = -D⁺ t_k, the minimum-norm least-squares
+# solution with MATLAB's default pinv tolerance max(size(D)) eps(σ_1), as in
+# the paper, and x_{k+1} = x_k + β f_k + Σ_j γ_j ((x_j - x_k) + β (f_j - f_k)),
+# the same update as the form above when D has full column rank. Under
+# `anderson truncation: svd+condition` the SVD cut is followed by the
+# condition check of the default, on the kept D: the oldest column is dropped
+# while σ_max / σ_min of D exceeds ANDERSON_CONDITION_LIMIT, so that the matrix
+# solved with has a bounded condition number, which the SVD cut alone does not
+# guarantee. Without a
 # difference (first iteration) the update is x + β f, the fixed factor β. For
 # a linear map with β = 1 and a depth at least the iteration count,
 # x_{k+1} = G of the k-th GMRES iterate for (I - A) x = b started from x_0
@@ -718,14 +735,89 @@ function expand(relaxed::Vector{Float64}, base::AbstractVector{Float64}, footpri
     return full
 end
 
+# The stacked trace differences ΔT of the n columns of the histories of a
+# group, one row block per interface: column j is t_{j+1} - t_j.
+function stacked_trace_differences(entries, n::Int)
+    return reduce(
+        vcat, [reduce(hcat, [h.T[j + 1] .- h.T[j] for j in 1:(n - 1)]) for h in getfield.(entries, :history)]
+    )
+end
+
+# The stacked trace differences anchored at the newest column, of the n columns
+# of the histories of a group: column j is t_j - t_n (Sambataro and Tezaur,
+# eq. 28), as the SVD truncation uses them.
+function stacked_anchored_trace_differences(entries, n::Int)
+    return reduce(
+        vcat, [reduce(hcat, [h.T[j] .- h.T[n] for j in 1:(n - 1)]) for h in getfield.(entries, :history)]
+    )
+end
+
+# Effective rank r_ϵ of ΔT, the number of its singular values above ϵ σ_1, and
+# its stable rank ‖ΔT‖_F² / ‖ΔT‖_2² (Sambataro and Tezaur, Sec. 3.3), from
+# the singular values σ in descending order. Both are zero when ΔT is zero.
+function anderson_svd_ranks(σ::AbstractVector{Float64}, ϵ::Float64)
+    (isempty(σ) || σ[1] <= 0.0) && return 0, 0.0
+    return count(>(ϵ * σ[1]), σ), sum(abs2, σ) / σ[1]^2
+end
+
+# Minimum-norm least-squares solution of ΔT γ = b, discarding the singular
+# values at or below MATLAB's default pinv tolerance max(size(ΔT)) eps(σ_1).
+function pinv_solve(ΔT::AbstractMatrix{Float64}, b::AbstractVector{Float64})
+    F = svd(ΔT)
+    isempty(F.S) && return zeros(size(ΔT, 2))
+    tol = maximum(size(ΔT)) * eps(F.S[1])
+    k = count(>(tol), F.S)
+    return F.V[:, 1:k] * ((F.U[:, 1:k]' * b) ./ F.S[1:k])
+end
+
+# Per-step diagnostics of the Anderson least-squares problems, recorded only
+# while ANDERSON_DIAGNOSTICS[] is true (off by default; for studies such as
+# benchmark/anderson-truncation.jl): per step, the number of differences in
+# the matrix that was solved, its condition number σ_max / σ_min over the
+# nonzero singular values, the effective rank before the cut under the SVD
+# truncation (-1 under the condition truncation), and whether the step
+# shortened the history.
+const ANDERSON_DIAGNOSTICS = Ref(false)
+const ANDERSON_DIAGNOSTIC_LOG = NamedTuple{(:columns, :cond, :rank, :cut),Tuple{Int,Float64,Int,Bool}}[]
+
+function record_anderson_diagnostics!(M::Union{Nothing,AbstractMatrix{Float64}}, rank::Int, cut::Bool)
+    ANDERSON_DIAGNOSTICS[] || return nothing
+    if M === nothing || size(M, 2) == 0
+        push!(ANDERSON_DIAGNOSTIC_LOG, (columns=0, cond=1.0, rank=rank, cut=cut))
+        return nothing
+    end
+    σ = filter(>(0.0), svdvals(M))
+    κ = isempty(σ) ? Inf : σ[1] / σ[end]
+    push!(ANDERSON_DIAGNOSTIC_LOG, (columns=size(M, 2), cond=κ, rank=rank, cut=cut))
+    return nothing
+end
+
+# Name of a history truncation for the log.
+function anderson_truncation_label(truncation::Symbol, svd_threshold::Float64)
+    truncation === :condition && return "condition"
+    name = truncation === :svd ? "svd" : "svd+condition"
+    return @sprintf("%s (ϵ = %.1e)", name, svd_threshold)
+end
+
+# The history truncation settings of a controller, as keywords of
+# anderson_stacked_step! and anderson_step!.
+function anderson_truncation_options(controller)
+    return (truncation=controller.anderson_truncation, svd_threshold=controller.anderson_svd_threshold)
+end
+
 # One Anderson step for a group of interfaces. Each entry holds the history of
 # one interface, the current iterates xs and the data gs of its relaxed
 # fields, restricted to its footprint, and the trace t of the residual. All
 # fields of an interface share its trace, and all interfaces share the
 # coefficients. Returns the next iterates, per entry and field, on the
 # footprint. The histories are trimmed to `depth` columns before the new
-# column is appended, so that none holds more than depth + 1.
-function anderson_stacked_step!(entries, β::Float64, depth::Int)
+# column is appended, so that none holds more than depth + 1. `truncation`
+# selects how a rank-deficient history is shortened: :condition (default) or
+# :svd with the relative threshold `svd_threshold`, or :svd_condition, the SVD
+# cut followed by the condition check (see the header above).
+function anderson_stacked_step!(
+    entries, β::Float64, depth::Int; truncation::Symbol=:condition, svd_threshold::Float64=1.0e-6
+)
     for entry in entries
         keep_last!(entry.history, depth)
         push_column!(entry.history, entry.xs, entry.gs, entry.t)
@@ -737,12 +829,62 @@ function anderson_stacked_step!(entries, β::Float64, depth::Int)
         keep_last!(entry.history, n)
     end
     γ = Float64[]
-    while n >= 2
-        ΔT = reduce(
-            vcat, [reduce(hcat, [h.T[j + 1] .- h.T[j] for j in 1:(n - 1)]) for h in getfield.(entries, :history)]
+    anchored = false   # γ multiplies differences anchored at the newest column
+    solved = nothing   # the matrix of the least-squares problem, for diagnostics
+    diagnostic_rank = -1
+    cut = false
+    svd_mode = truncation === :svd || truncation === :svd_condition
+    if svd_mode && n >= 2
+        D = stacked_anchored_trace_differences(entries, n)
+        r, stable = anderson_svd_ranks(svdvals(D), svd_threshold)
+        norma_logf(
+            2,
+            :schwarz,
+            "Anderson SVD truncation: effective rank %d of %d differences, stable rank %.2f, keeping %d",
+            r,
+            n - 1,
+            stable,
+            min(r, n - 1),
         )
+        cut = r < n - 1
+        if cut
+            # Keep the newest r + 1 columns: the anchor and the newest r columns
+            # of D, whose anchor is unchanged.
+            n = r + 1
+            for entry in entries
+                keep_last!(entry.history, n)
+            end
+            D = D[:, (end - r + 1):end]
+        end
+        if truncation === :svd_condition
+            # Drop the oldest column while the kept D is too ill-conditioned;
+            # the anchor, the newest column, stays.
+            while n >= 2
+                σ = svdvals(D)
+                σ[end] > 0.0 && σ[1] / σ[end] <= ANDERSON_CONDITION_LIMIT && break
+                cut = true
+                n -= 1
+                for entry in entries
+                    keep_last!(entry.history, n)
+                end
+                D = D[:, 2:end]
+            end
+        end
+        if n >= 2
+            γ = pinv_solve(D, -reduce(vcat, [entry.t for entry in entries]))
+            anchored = true
+            solved = D
+        end
+        diagnostic_rank = r
+        n = 0   # skip the condition-number truncation below
+    elseif truncation !== :condition && !svd_mode
+        norma_abort("Anderson acceleration: unknown history truncation `$(truncation)`.")
+    end
+    while n >= 2
+        ΔT = stacked_trace_differences(entries, n)
         R = qr(ΔT).R
         if any(iszero, diag(R)) || cond(UpperTriangular(R)) > ANDERSON_CONDITION_LIMIT
+            cut = true
             n -= 1
             for entry in entries
                 keep_last!(entry.history, n)
@@ -750,15 +892,23 @@ function anderson_stacked_step!(entries, β::Float64, depth::Int)
             continue
         end
         γ = ΔT \ reduce(vcat, [entry.t for entry in entries])
+        solved = ΔT
         break
     end
+    record_anderson_diagnostics!(solved, diagnostic_rank, cut)
     return map(entries) do entry
         h = entry.history
         map(eachindex(entry.xs)) do field
             X, F = h.X[field], h.F[field]
             x_new = X[end] .+ β .* F[end]
-            for j in eachindex(γ)
-                x_new .-= γ[j] .* ((X[j + 1] .- X[j]) .+ β .* (F[j + 1] .- F[j]))
+            if anchored
+                for j in eachindex(γ)
+                    x_new .+= γ[j] .* ((X[j] .- X[end]) .+ β .* (F[j] .- F[end]))
+                end
+            else
+                for j in eachindex(γ)
+                    x_new .-= γ[j] .* ((X[j + 1] .- X[j]) .+ β .* (F[j + 1] .- F[j]))
+                end
             end
             return x_new
         end
@@ -773,10 +923,12 @@ function anderson_step!(
     g::AbstractVector{Float64},
     t::AbstractVector{Float64},
     β::Float64,
-    depth::Int,
+    depth::Int;
+    truncation::Symbol=:condition,
+    svd_threshold::Float64=1.0e-6,
 )
     entry = (history=history, xs=[x], gs=[g], t=t)
-    return anderson_stacked_step!([entry], β, depth)[1][1]
+    return anderson_stacked_step!([entry], β, depth; truncation=truncation, svd_threshold=svd_threshold)[1][1]
 end
 
 # The relaxed data of one interface for the stacked step: the relaxed quantity,
@@ -836,7 +988,8 @@ function overlap_matching_window_step!(bc::SolidMechanicsOverlapMatchingSchwarzB
         gs=[restrict(interp_c, footprint), g_λ],
         t=vcat(t, scale .* t_λ),
     )
-    data = anderson_stacked_step!([entry], controller.relaxation_parameter, controller.anderson_depth)[1]
+    options = anderson_truncation_options(controller)
+    data = anderson_stacked_step!([entry], controller.relaxation_parameter, controller.anderson_depth; options...)[1]
     c_slots[slot_k] = expand(data[1], interp_c, footprint)
     bc.window_end_reaction = copy(data[2])
     overlap_window_steps(controller)[key] = iter
@@ -944,8 +1097,10 @@ function anderson_data!(bc::SolidMechanicsSchwarzBoundaryCondition, time::Float6
                 merge(e, (history=get!(AndersonHistory, state.histories, e.key),)) for
                 e in entries if e.quantity === quantity
             ]
-            for (entry, data) in
-                zip(group, anderson_stacked_step!(group, controller.relaxation_parameter, controller.anderson_depth))
+            options = anderson_truncation_options(controller)
+            β, depth = controller.relaxation_parameter, controller.anderson_depth
+            steps = anderson_stacked_step!(group, β, depth; options...)
+            for (entry, data) in zip(group, steps)
                 state.data[entry.key] = data
             end
             norma_logf(
@@ -2977,7 +3132,8 @@ function apply_bc(model::Model, bc::SolidMechanicsSchwarzBoundaryCondition)
                         restrict(interp_c, footprint),
                         trace_c .- trace_prev,
                         controller.relaxation_parameter,
-                        controller.anderson_depth,
+                        controller.anderson_depth;
+                        anderson_truncation_options(controller)...,
                     )
                     c_slots[slot_k] = expand(relaxed, interp_c, footprint)
                     record_anderson_memory!(controller)

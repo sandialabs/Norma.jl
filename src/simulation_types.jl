@@ -64,6 +64,16 @@ mutable struct SolidMultiDomainTimeController <: MultiDomainTimeController
     # :per_interface (default) or :global; see aitken_global_theta! (schwarz.jl).
     aitken_scope::Symbol
     anderson_depth::Int
+    # History truncation of Anderson acceleration: :condition (default; drop the
+    # oldest column while cond(R) of the QR of the differences exceeds
+    # ANDERSON_CONDITION_LIMIT) or :svd (keep the newest columns that the
+    # effective rank of the differences supports, Sambataro and Tezaur, Sec. 3.3),
+    # or :svd_condition (the SVD cut, then the condition check on what is kept);
+    # see anderson_stacked_step! (schwarz.jl).
+    anderson_truncation::Symbol
+    # Relative singular-value threshold ϵ_SVD of the effective rank under :svd
+    # and :svd_condition.
+    anderson_svd_threshold::Float64
     naive_stabilized::Bool
     # Relaxation state for the Schwarz fixed-point iteration, stored per
     # interface (RelaxationKey) AND per substep time slot within the current

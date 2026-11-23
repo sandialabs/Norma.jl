@@ -968,6 +968,46 @@ function SolidMultiDomainTimeController(params::Parameters)
         relaxation_parameter = Float64(params["relaxation parameter"])
     end
     anderson_depth = Int(get(params, "anderson depth", 10))
+    # History truncation of Anderson acceleration (anderson_stacked_step! in
+    # schwarz.jl): `condition` (default) drops the oldest column while the
+    # condition number of the QR factor of the differences exceeds
+    # ANDERSON_CONDITION_LIMIT; `svd` keeps the newest columns that the
+    # effective rank of the differences supports (Sambataro and Tezaur, Sec. 3.3),
+    # the rank counting the singular values above `anderson svd threshold`
+    # times the largest.
+    anderson_truncation = :condition
+    if haskey(params, "anderson truncation")
+        truncation_value = params["anderson truncation"]
+        truncation_string = truncation_value isa AbstractString ? lowercase(strip(truncation_value)) : ""
+        if truncation_string == "condition"
+            anderson_truncation = :condition
+        elseif truncation_string == "svd"
+            anderson_truncation = :svd
+        elseif truncation_string == "svd+condition"
+            anderson_truncation = :svd_condition
+        else
+            norma_abort(
+                "Schwarz controller: unsupported `anderson truncation: $(truncation_value)` " *
+                "(only `condition`, `svd`, and `svd+condition` are recognized).",
+            )
+        end
+    end
+    anderson_svd_threshold = Float64(get(params, "anderson svd threshold", 1.0e-6))
+    0.0 < anderson_svd_threshold < 1.0 || norma_abort(
+        "Schwarz controller: `anderson svd threshold` must lie in (0, 1), got $(anderson_svd_threshold)."
+    )
+    if haskey(params, "anderson truncation") && relaxation_method !== :anderson
+        norma_abort(
+            "Schwarz controller: `anderson truncation` requires `relaxation: anderson`; " *
+            "it has no effect on fixed or Aitken relaxation.",
+        )
+    end
+    if haskey(params, "anderson svd threshold") && anderson_truncation === :condition
+        norma_abort(
+            "Schwarz controller: `anderson svd threshold` requires `anderson truncation: svd` or `svd+condition`; " *
+            "it has no effect on the condition-number truncation.",
+        )
+    end
     # Scope of the Aitken factor: one factor per interface (default), or one
     # factor for all relaxed interfaces from their stacked residuals
     # (aitken_global_theta! in schwarz.jl).
@@ -1002,10 +1042,11 @@ function SolidMultiDomainTimeController(params::Parameters)
         norma_logf(
             0,
             :schwarz,
-            "Relaxation: %s, mixing β = %.4e, depth = %d",
+            "Relaxation: %s, mixing β = %.4e, depth = %d, truncation = %s",
             relaxation_method_name(relaxation_method),
             relaxation_parameter,
             anderson_depth,
+            anderson_truncation_label(anderson_truncation, anderson_svd_threshold),
         )
     else
         norma_logf(
@@ -1075,6 +1116,8 @@ function SolidMultiDomainTimeController(params::Parameters)
         aitken_N0,
         aitken_scope,
         anderson_depth,
+        anderson_truncation,
+        anderson_svd_threshold,
         naive_stabilized,
         lambda_time,
         lambda_disp,
@@ -1557,7 +1600,9 @@ function coupled_initial_acceleration!(sim::MultiDomainSimulation)
                     history = get!(AndersonHistory, anderson_histories, k)
                     x = vec(previous[k])
                     g = vec(imposed)
-                    imposed = reshape(anderson_step!(history, x, g, g .- x, θ, anderson_depth), size(imposed))
+                    options = anderson_truncation_options(controller)
+                    step = anderson_step!(history, x, g, g .- x, θ, anderson_depth; options...)
+                    imposed = reshape(step, size(imposed))
                     model.acceleration[:, bc.global_from_local_map] = imposed
                 elseif haskey(previous, k)
                     θ_k = θ

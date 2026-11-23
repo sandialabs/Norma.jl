@@ -102,6 +102,8 @@ const TOP_LEVEL_MULTI_KEYS = Set([
     "relaxation",
     "relaxation parameter",
     "anderson depth",
+    "anderson truncation",
+    "anderson svd threshold",
     "aitken N0 parameter",
     "aitken scope",
     "naive stabilized",

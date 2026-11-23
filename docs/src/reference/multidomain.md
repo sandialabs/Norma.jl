@@ -134,6 +134,8 @@ detects.
 |---|---|---|---|
 | `relaxation` | no | fixed | `aitken recursive` (Irons–Tuck) or `aitken secant` adaptive relaxation, or `anderson` (Anderson acceleration of the transmitted datum, for every relaxed coupling); omit for a fixed factor |
 | `anderson depth` | no | `10` | number m of previous iterates combined by Anderson acceleration; it must cover the Schwarz iterations a stop needs (5 is too short with an explicit Dirichlet side) |
+| `anderson truncation` | no | `condition` | how a numerically rank-deficient Anderson history is shortened: `condition` drops the oldest column while the condition number of the QR factor of the differences exceeds 1e10; `svd` keeps the newest r_ϵ + 1 columns, r_ϵ the effective rank of the differences; `svd+condition` makes the `svd` cut and then the `condition` check on the columns kept (see below; `anderson` only) |
+| `anderson svd threshold` | no | `1.0e-6` | relative threshold ϵ of the effective rank under `anderson truncation: svd` or `svd+condition`, in (0, 1) |
 | `relaxation parameter` | no | `1.0`; `0.5` under `anderson` | relaxation factor θ: the constant factor under fixed relaxation; under either Aitken method the factor used wherever an adaptive one is not yet available; under `anderson` the mixing parameter β of the update (see below), which is also the factor of the first Schwarz iteration of every stop |
 | `aitken N0 parameter` | no | `1` | Schwarz iteration, counting from zero, at which the adaptive factor takes over from `relaxation parameter` (Aitken methods only) |
 | `aitken scope` | no | `per interface` | `per interface`: each relaxed interface has its own Aitken factor; `global`: one factor for all relaxed interfaces, from their stacked residuals (Aitken methods only; see below) |
@@ -209,6 +211,40 @@ apply, the run aborts rather than fall back to other factors: at setup when
 coupling whose partner is a reduced-order model; and at the first stop with
 several substeps of a relaxed side (see below), which depends on the time
 steps at run time.
+
+Anderson acceleration solves one least-squares problem per Schwarz iteration
+for the stacked differences ΔT of the interface residual traces of the
+history. When those differences become nearly linearly dependent the problem
+is ill-conditioned, and the history is shortened. By default
+(`anderson truncation: condition`) the oldest column is dropped while the
+condition number of the R factor of ΔT exceeds 1e10. With
+`anderson truncation: svd` the history is cut instead by the effective rank
+(Sambataro and Tezaur, "SVD memory adaptation") of the differences anchored
+at the newest column, D = [t₁ − t_k, …, t_{k−1} − t_k] (their eq. 28), which
+this truncation also solves with: with σ₁ ≥ σ₂ ≥ … the singular values of D,
+the effective rank r_ϵ counts those above ϵ σ₁, ϵ the
+`anderson svd threshold`. When r_ϵ is less than the number of differences,
+only the newest r_ϵ + 1 columns of the history are kept (the newest r_ϵ
+columns of D), whatever directions the large singular values belong to, in
+one cut, and the kept D is not tested again. The coefficients are the
+minimum-norm least-squares solution on the kept differences, with singular
+values at or below max(size(D)) eps(σ₁) discarded (MATLAB's `pinv`
+tolerance). The two truncations differ in what they bound: the condition
+truncation guarantees cond ≤ 1e10 for the matrix it solves with, dropping
+one oldest column at a time; the SVD truncation cuts once by rank and leaves
+any remaining ill-conditioning to the pseudo-inverse. ϵ = 1e-10 corresponds
+to the condition limit of 1e10. `anderson truncation: svd+condition` combines
+the two: the SVD cut, then the oldest column dropped while σ_max / σ_min of
+the kept D exceeds 1e10, so that the matrix solved with has the bound of the
+default and the history is cut by rank as well. The threshold is relative, so the rule is the same for
+displacement and Robin data. The cut is kept: the history then grows again by
+one column per Schwarz iteration up to `anderson depth` + 1. With verbosity of
+level 2 the effective and stable rank (‖D‖²_F / ‖D‖²₂) of every step are
+logged, and `benchmark/anderson-truncation.jl` compares the truncations on an
+example (iterations, history length, condition number, memory). On the five-subdomain beam of Sambataro and Tezaur the SVD rule cut
+the condition number of ΔT by one to two orders and the mean history length
+by up to 23%, at about the same number of Schwarz iterations; it is a memory
+and conditioning control, not an accelerator.
 
 Aitken acceleration is applied only to stops with a single substep, that is
 when the controller `time step` equals the relaxed subdomain's time step. A
