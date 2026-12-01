@@ -101,8 +101,9 @@ using YAML
     # written as an equality. Write the actual intent directly as an upper
     # bound, with a bit of extra headroom over the observed value (order
     # 1.0e-5, well below the ~1.0e-3 displacement/stress scale of this
-    # problem) so this doesn't become platform-brittle.
-    @test err_abs < 2.0e-5
+    # problem) so this doesn't become platform-brittle. On some GitHub
+    # runners Julia 1.12 gives 2.024e-5 (Nov 2026), so the bound is 3.0e-5.
+    @test err_abs < 3.0e-5
 
     # ── Sanity check: the body actually moved from its Gaussian-pulse IC ───
     avg_disp_full = average_components(sim_full.integrator.displacement)
