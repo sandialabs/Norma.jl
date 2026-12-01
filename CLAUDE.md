@@ -64,6 +64,9 @@ julia --project=.. runtests.jl --quick --filter dynamic
 # List all tests
 julia --project=.. runtests.jl --list
 
+# Every third test of the selected set, starting with the first (CI coverage shards)
+julia --project=.. runtests.jl --with-nnopinf --shard 1/3
+
 # With neural-network OpInf (requires norma-opinf Python package)
 julia --project=.. runtests.jl --with-nnopinf
 ```

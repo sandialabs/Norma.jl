@@ -328,6 +328,25 @@ function parse_args(args)
         end
     end
 
+    # Optional shard `k/n`: every n-th test of the selected set, starting with
+    # the k-th, so that n jobs together run the set once. Interleaving spreads
+    # the long consecutive tests (the AHeaD cases) over the shards.
+    shard_idx = findfirst(isequal("--shard"), args)
+    if shard_idx !== nothing
+        spec = shard_idx < length(args) ? match(r"^(\d+)/(\d+)$", args[shard_idx + 1]) : nothing
+        if spec === nothing
+            Norma.norma_log(0, :error, "--shard expects k/n, for example --shard 1/3.")
+            exit(1)
+        end
+        k, n = parse(Int, spec[1]), parse(Int, spec[2])
+        if !(1 <= k <= n)
+            Norma.norma_log(0, :error, "Invalid shard $k/$n: k must lie between 1 and n.")
+            exit(1)
+        end
+        candidate_tests = candidate_tests[k:n:end]
+        Norma.norma_log(0, :info, "Shard $k of $n: $(length(candidate_tests)) tests.")
+    end
+
     return candidate_tests
 end
 

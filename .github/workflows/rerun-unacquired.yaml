@@ -1,0 +1,46 @@
+name: Rerun jobs without a runner
+
+# GitHub sometimes assigns no hosted runner to a job, most often on macOS
+# (November 4, 24, and 30, 2026): the job is cancelled before any step with
+# the annotation "The job was not acquired by Runner of type hosted even after
+# multiple attempts". When every unsuccessful job of a Norma CI run failed in
+# this way, the failed jobs are rerun once. A run with any other failure is
+# left as it is, so a test failure is never retried.
+on:
+  workflow_run:
+    workflows: ['Norma CI']
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  rerun:
+    if: >-
+      github.event.workflow_run.run_attempt == 1 &&
+      (github.event.workflow_run.conclusion == 'failure' ||
+       github.event.workflow_run.conclusion == 'cancelled')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Rerun the failed jobs if no runner was assigned to them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          jobs=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | .id')
+          if [ -z "$jobs" ]; then
+            echo "No failed or cancelled jobs."
+            exit 0
+          fi
+          for id in $jobs; do
+            if ! gh api "repos/$REPO/check-runs/$id/annotations" --jq '.[].message' \
+                | grep -q 'not acquired by Runner'; then
+              echo "Job $id failed for another reason; no rerun."
+              exit 0
+            fi
+          done
+          echo "Every failed job lacked a runner; rerunning them once."
+          gh run rerun "$RUN_ID" --repo "$REPO" --failed

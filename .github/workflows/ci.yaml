@@ -67,6 +67,14 @@ jobs:
       matrix:
         version: ['1.12', '1.13']
         os: [ubuntu-latest, macos-latest]
+        # The scheduled run asks for one macOS runner, not two: on November
+        # 4, 24, and 30, 2026 the macOS jobs were cancelled before any step
+        # because no hosted runner was assigned. Julia 1.12 still runs on
+        # ubuntu. The value 'none' matches no version, so pushes, pull
+        # requests, and manual dispatch keep the full matrix.
+        exclude:
+          - os: macos-latest
+            version: ${{ github.event_name == 'schedule' && '1.12' || 'none' }}
     env:
       FULL_SUITE: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
 
@@ -131,13 +139,21 @@ jobs:
           PYTHON: python3
 
   # Coverage of the full suite on one platform, only on the scheduled daily
-  # run and on manual dispatch. Instrumentation cost a factor of 1.26 on the
-  # quick set on October 19, 2026 (1278 s against 1017 s of test time on Julia
-  # 1.13 ubuntu), so the instrumented full suite takes about 52 min there.
+  # run and on manual dispatch. The instrumented full suite took 4 h 35 min
+  # of test time on November 4 and on November 29, 2026, and on slower
+  # runners it reached the 6 h limit of a hosted job (cancelled on
+  # November 3, 23, 25, and 26). It runs as three shards (runtests.jl
+  # --shard k/3, every third test), of 1.0, 1.8, and 1.8 h on the timings of
+  # November 29; Codecov merges the three uploads of a commit.
   coverage:
-    name: Coverage - Julia 1.13 - ubuntu-latest
+    name: Coverage ${{ matrix.shard }}/3 - Julia 1.13 - ubuntu-latest
     runs-on: ubuntu-latest
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
 
     steps:
       - name: Check out repository
@@ -179,8 +195,8 @@ jobs:
           PYTHON: python3
           JULIA_PKG_PRECOMPILE_AUTO: 0
 
-      - name: Run the full suite with coverage
-        run: julia --color=no --project=. -e 'using Pkg; Pkg.test(; coverage=true, test_args=["--with-nnopinf"])'
+      - name: Run a shard of the full suite with coverage
+        run: julia --color=no --project=. -e 'using Pkg; Pkg.test(; coverage=true, test_args=["--with-nnopinf", "--shard", "${{ matrix.shard }}/3"])'
         env:
           PYTHON: python3
 
@@ -191,6 +207,7 @@ jobs:
         uses: codecov/codecov-action@v5
         with:
           files: lcov.info
+          name: shard-${{ matrix.shard }}
           fail_ci_if_error: true
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
