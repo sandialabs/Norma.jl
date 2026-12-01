@@ -49,8 +49,11 @@ jobs:
           julia --color=no --project=format -e 'using Pkg; Pkg.instantiate()'
           julia --color=no --project=format format/format.jl --check
 
-  # The test matrix: every platform and Julia version, without coverage
-  # instrumentation, which is collected by the separate job below.
+  # The test matrix: ubuntu and macOS on Julia 1.13, without coverage
+  # instrumentation, which is collected by the separate job below. Julia 1.12
+  # was dropped on December 1, 2026: every machine that runs Norma moved to
+  # 1.13 on September 10, 2026, and Project.toml requires 1.13. The next
+  # release is tried weekly by next-julia.yaml.
   #
   # Pushes and pull requests run the quick set, which leaves out the long
   # AHeaD, swap, and restart cases and the neural-network OpInf test. Measured
@@ -65,16 +68,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ['1.12', '1.13']
+        version: ['1.13']
         os: [ubuntu-latest, macos-latest]
-        # The scheduled run asks for one macOS runner, not two: on November
-        # 4, 24, and 30, 2026 the macOS jobs were cancelled before any step
-        # because no hosted runner was assigned. Julia 1.12 still runs on
-        # ubuntu. The value 'none' matches no version, so pushes, pull
-        # requests, and manual dispatch keep the full matrix.
-        exclude:
-          - os: macos-latest
-            version: ${{ github.event_name == 'schedule' && '1.12' || 'none' }}
     env:
       FULL_SUITE: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
 
