@@ -1601,6 +1601,7 @@ struct DirectInterfaceFactor
     factors::Vector{Any}              # Cholesky factor of H₀ per component
     d_inverse_mass::Vector{Vector{Float64}}  # interface_inverse_mass of D per component
     n_inverse_mass::Vector{Vector{Float64}}  # interface_inverse_mass of N per component
+    d_held::Vector{BitVector}         # interface rows of D held by other Dirichlet conditions, per component
 end
 
 const DIRECT_INTERFACE_CACHE = IdDict{Any,DirectInterfaceFactor}()
@@ -1641,6 +1642,7 @@ function direct_interface_factor(bc::SolidMechanicsNonOverlapSchwarzBoundaryCond
         factors = Any[]
         d_inverse_mass = Vector{Float64}[]
         n_inverse_mass = Vector{Float64}[]
+        d_held = BitVector[]
         for comp in 1:3
             d_inv = interface_inverse_mass(d_model, bc.global_from_local_map, comp, d_fixed)
             n_inv = interface_inverse_mass(n_model, n_bc.global_from_local_map, comp, n_fixed)
@@ -1650,6 +1652,20 @@ function direct_interface_factor(bc::SolidMechanicsNonOverlapSchwarzBoundaryCond
             for i in eachindex(d_inv)
                 H[i, i] += d_inv[i]
             end
+            # An interface row of D held by another Dirichlet condition (a
+            # symmetry plane) carries no constraint and no interface force, as
+            # in the iterative exchange (held_interface_dofs, the same mask):
+            # λ = 0 there. Its row and column of H₀ become those of the
+            # identity, and direct_interface_force zeroes its right side.
+            # Without this, a row held on both sides, as on a symmetry plane
+            # that cuts the interface, is zero and H₀ is singular.
+            held = held_interface_dofs(bc)[comp, :]
+            for i in findall(held)
+                H[i, :] .= 0.0
+                H[:, i] .= 0.0
+                H[i, i] = 1.0
+            end
+            push!(d_held, held)
             F = cholesky(Symmetric(H); check=false)
             if !issuccess(F)
                 norma_abort(
@@ -1667,7 +1683,7 @@ function direct_interface_factor(bc::SolidMechanicsNonOverlapSchwarzBoundaryCond
             size(P, 1),
             time() - t0,
         )
-        return DirectInterfaceFactor(factors, d_inverse_mass, n_inverse_mass)
+        return DirectInterfaceFactor(factors, d_inverse_mass, n_inverse_mass, d_held)
     end
 end
 
@@ -1723,6 +1739,7 @@ function direct_interface_force(bc::SolidMechanicsNonOverlapSchwarzBoundaryCondi
     λ = zeros(size(q_D))
     for comp in 1:3
         rhs = (P * q_N[comp, :] .- q_D[comp, :]) ./ scale
+        rhs[factor.d_held[comp]] .= 0.0
         λ[comp, :] = factor.factors[comp] \ rhs
     end
     return λ
@@ -2135,8 +2152,9 @@ end
 # (bc_type_rank), so they are not unknowns of the exchange: the jump there is
 # Π_D q_N minus the prescribed value, which no Schwarz iteration changes, and
 # the reaction there contains the reaction of the other condition. Both are
-# excluded from the exchange, as the direct interface solve does
-# (interface_inverse_mass). The Dirichlet conditions are fixed for the run.
+# excluded from the exchange, as in the direct interface solve
+# (direct_interface_factor, which takes λ = 0 on these rows). The Dirichlet
+# conditions are fixed for the run.
 const HELD_INTERFACE_DOFS = IdDict{Any,BitMatrix}()
 function held_interface_dofs(bc::SolidMechanicsSchwarzBoundaryCondition)
     return get!(HELD_INTERFACE_DOFS, bc) do
@@ -2787,10 +2805,14 @@ function set_internal_force!(model::SolidMechanics, force)
 end
 
 # Projected interface trace Π_D q_N of a partner field q (all degrees of
-# freedom of the Neumann side, interleaved components), as a vector.
+# freedom of the Neumann side, interleaved components), as a vector. Rows held
+# by another Dirichlet condition on this side are not interface unknowns, so the
+# trace used by Aitken/Anderson and window-end relaxation is masked in the same
+# way as the convergence and force-transfer paths.
 function constrained_partner_trace(bc::SolidMechanicsSchwarzBoundaryCondition, field::AbstractVector{Float64})
     q_N = reshape(field, 3, :)[:, partner_node_map(bc)]
-    return vec(transpose(bc.dirichlet_projector * transpose(q_N)))
+    trace = vec(transpose(bc.dirichlet_projector * transpose(q_N)))
+    return zero_held!(trace, held_interface_dofs(bc))
 end
 
 # Partner kinematic fields and boundary force at time t, as apply_bc reads them:
