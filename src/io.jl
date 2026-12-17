@@ -356,6 +356,22 @@ function write_stop_csv(sim::SingleDomainSimulation, model::SolidMechanics)
     writedlm(time_filename, integrator.time, '\n')
     potential_filename = prefix * "potential" * index_string * ".csv"
     writedlm(potential_filename, integrator.stored_energy, '\n')
+    # Applied loads are different from the internal-force sideset output.
+    # Export full nodal vectors in the same ordering as disp/velo/acce.
+    if any(bc -> bc isa SolidMechanicsNonOverlapSchwarzBoundaryCondition &&
+                 bc.constrained && !bc.is_dirichlet, model.boundary_conditions)
+        applied = zeros(length(model.displacement))
+        for bc in model.boundary_conditions
+            bc isa SolidMechanicsNonOverlapSchwarzBoundaryCondition &&
+                bc.constrained && !bc.is_dirichlet || continue
+            dofs = interface_dofs(bc)
+            length(bc.transferred_force) == length(dofs) ||
+                norma_abort("Missing applied Neumann force at CSV output")
+            applied[dofs] .+= bc.transferred_force
+        end
+        writedlm_nodal_array(prefix * "applied-neumann-force" * index_string * ".csv",
+                             reshape(applied, 3, :))
+    end
     if is_dynamic(integrator) == true
         velo_filename = prefix * "velo" * index_string * ".csv"
         writedlm_nodal_array(velo_filename, model.velocity)
