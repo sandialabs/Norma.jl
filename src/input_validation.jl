@@ -394,6 +394,7 @@ const BC_ENTRY_KEYS = Dict(
         "search tolerance",
         "model-directory",
         "ensemble-size",
+        "energy correction epsilon",
         "compute overlap L2 relative error",
     ]),
 )

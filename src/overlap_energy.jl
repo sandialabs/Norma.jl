@@ -720,3 +720,70 @@ function write_energy_csv(sim::MultiDomainSimulation)
     end
     return nothing
 end
+
+
+# Experimental ROM--FOM energy correction. Use the FOM-exclusive reference
+# region for energy accounting, while retaining the overlapping solve.
+# Classification is at quadrature points (approximate for cut elements).
+function exclusive_energy_weights(fom::SolidMechanics, rom_mesh::SolidMechanics, tol::Float64)
+    get_element_grid(rom_mesh)
+    weights = Vector{Vector{Vector{Float64}}}(undef, length(fom.blocks))
+    for (b, block) in enumerate(fom.blocks)
+        weights[b] = [
+            [point_in_model_reference(
+                Vector{Float64}(gather_nodal(fom.reference, view(block.connectivity, :, e), block.N) *
+                                block.N[:, p]), rom_mesh, tol) ? 0.0 : 1.0
+             for p in 1:block.num_points] for e in 1:block.num_elements
+        ]
+    end
+    return weights
+end
+
+# d/dt integral (W(F) + rho * v^2 / 2) dV over the FOM-exclusive region.
+# Evaluate on the very same interpolated partner state used by Schwarz.
+# Only conservative elastic materials and ordinary element quadrature are supported.
+function exclusive_energy_rate(fom::SolidMechanics, weights::Vector{Vector{Vector{Float64}}})
+    rate = 0.0
+    for (b, block) in enumerate(fom.blocks)
+        material = fom.materials[b]
+        material isa Elastic || norma_abort("NN OpInf energy correction requires elastic materials")
+        block.element_type == COMPOSITE_TETRA10 &&
+            norma_abort("NN OpInf energy correction does not support composite tetrahedra")
+        for e in 1:block.num_elements
+            nodes = view(block.connectivity, :, e)
+            X = gather_nodal(fom.reference, nodes, block.N)
+            x = X + gather_nodal(fom.displacement, nodes, block.N)
+            v = gather_nodal(fom.velocity, nodes, block.N)
+            a = gather_nodal(fom.acceleration, nodes, block.N)
+            Q = element_lattice_orientation(fom, material, b, e)
+            for p in 1:block.num_points
+                w = weights[b][e][p]
+                iszero(w) && continue
+                dNdξ = block.dN[:, :, p]
+                dXdξ = dNdξ * X'
+                dNdX = dXdξ \ dNdξ
+                F = x * dNdX'
+                Fdot = v * dNdX'
+                _, P, _, _ = constitutive_update(
+                    material, F, Q, fom.state_old[b][e][p], 0.0; need_tangent=false
+                )
+                Np = block.N[:, p]
+                rate += w * det(dXdξ) * block.weights[p] *
+                        (sum(P .* Fdot) + material.ρ * dot(v * Np, a * Np))
+            end
+        end
+    end
+    return rate
+end
+
+# Regularized minimum-change power projection, plus its derivative with respect
+# to trial velocity. The target and uncorrected force are frozen within Newton.
+function opinf_power_correction(b::AbstractVector, v::AbstractVector, target::Real, epsilon::Real)
+    d = dot(v, v) + epsilon
+    defect = target - dot(v, b)
+    c = defect / d
+    force = b + c * v
+    dc = -b / d - (2 * c / d) * v
+    jac = c * Matrix{Float64}(I, length(v), length(v)) + v * dc'
+    return force, jac
+end

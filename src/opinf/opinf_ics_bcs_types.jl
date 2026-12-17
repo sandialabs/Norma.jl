@@ -22,6 +22,9 @@ mutable struct SolidMechanicsOpInfOverlapSchwarzBoundaryCondition <:
     parent::Simulation
     self_handle::DomainHandle
     coupled_handle::DomainHandle
+    energy_epsilon::Float64
+    target_power::Float64
+    exclusive_weights::Union{Nothing,Vector{Vector{Vector{Float64}}}}
 end
 
 mutable struct SolidMechanicsOpInfDirichletBC <: SolidMechanicsRegularBoundaryCondition

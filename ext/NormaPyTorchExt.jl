@@ -133,6 +133,25 @@ function apply_bc_detail(model::NeuralNetworkOpInfRom, bc::SolidMechanicsOpInfOv
         end
         local_reduced_forcing[:] = local_reduced_forcing[:] ./ ensemble_size
         model.reduced_boundary_forcing[:] += local_reduced_forcing
+        if bc.energy_epsilon > 0.0
+            partner = Norma.coupled_subsim_of(bc)
+            fom = partner.model
+            length(model.boundary_conditions) == 1 ||
+                Norma.norma_abort("NN OpInf energy correction requires exactly one Schwarz BC and no external BCs")
+            length(fom.boundary_conditions) == 1 &&
+                only(fom.boundary_conditions) isa Norma.SolidMechanicsOverlapSchwarzBoundaryCondition &&
+                !only(fom.boundary_conditions).use_weak ||
+                Norma.norma_abort("NN OpInf energy correction requires a single strong FOM Schwarz BC and no external BCs")
+            partner.integrator isa Norma.Newmark ||
+                Norma.norma_abort("NN OpInf energy correction requires a Newmark FOM")
+            all(m -> m isa Norma.Elastic, model.fom_model.materials) ||
+                Norma.norma_abort("NN OpInf energy correction requires an elastic ROM material")
+            if bc.exclusive_weights === nothing
+                bc.exclusive_weights = Norma.exclusive_energy_weights(fom, model.fom_model, bc.fom_bc.search_tolerance)
+            end
+            bc.target_power = -Norma.exclusive_energy_rate(fom, bc.exclusive_weights)
+            isfinite(bc.target_power) || Norma.norma_abort("Nonfinite FOM energy rate")
+        end
     else
         throw("ROM-ROM coupling not supported yet")
     end
@@ -166,6 +185,18 @@ function evaluate(integrator::RomNewmark, solver::RomHessianMinimizer, model::Ne
     LHS = I / (dt * dt * beta) - stiffness
     RHS = model.reduced_boundary_forcing + 1.0 / (dt * dt * beta) .* integrator.disp_pre
     residual = RHS - LHS * solver.solution
+    # Opt-in path uses the actual nonlinear force (not J_f(q)*q).
+    # Preserve the legacy disabled path for existing ROM regression decks.
+    for bc in model.boundary_conditions
+        bc isa SolidMechanicsOpInfOverlapSchwarzBoundaryCondition || continue
+        bc.energy_epsilon > 0.0 || continue
+        solver.linear_solver == "direct" && !solver.use_line_search ||
+            Norma.norma_abort("NN OpInf energy correction requires direct Newton without energy line search")
+        v = integrator.velo_pre + (integrator.γ / (beta * dt)) * (solver.solution - integrator.disp_pre)
+        corrected, jac = Norma.opinf_power_correction(model.reduced_boundary_forcing, v, bc.target_power, bc.energy_epsilon)
+        residual = corrected + f - (solver.solution - integrator.disp_pre) / (beta * dt * dt)
+        LHS -= (integrator.γ / (beta * dt)) * jac
+    end
     solver.hessian[:, :] = LHS
     solver.gradient[:] = -residual
     if any(!isfinite, solver.gradient)

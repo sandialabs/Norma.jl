@@ -73,6 +73,9 @@ function SolidMechanicsOpInfOverlapSchwarzBoundaryCondition(
     basis_file = bc_params["model-directory"] * "/nn-opinf-basis-" * side_set_name * ".npz"
     basis = NPZ.npzread(basis_file)
     basis = basis["basis"]
+    energy_epsilon = Float64(get(bc_params, "energy correction epsilon", 0.0))
+    isfinite(energy_epsilon) && energy_epsilon >= 0.0 ||
+        norma_abort("energy correction epsilon must be finite and nonnegative")
     return SolidMechanicsOpInfOverlapSchwarzBoundaryCondition(
         fom_bc.name,
         fom_bc.side_set_node_indices,
@@ -84,6 +87,9 @@ function SolidMechanicsOpInfOverlapSchwarzBoundaryCondition(
         subsim.parent,
         subsim.handle,
         coupled_subsim.handle,
+        energy_epsilon,
+        0.0,
+        nothing,
     )
 end
 
