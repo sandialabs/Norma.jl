@@ -662,7 +662,56 @@ end
 # each subdomain, which sum to the first columns. The kinetic energy of a
 # central difference subdomain is the staggered product of its half-step
 # velocities, not ½ vᵀ M_L v (see blended_subdomain_energy).
+# Separate diagnostic for the nonoverlapping learned Hamiltonian. The
+# reconstructed physical strain energy is evaluated independently, never
+# substituted for the potential whose gradient defines the learned force.
+function write_exact_nnopinf_dn_energy_csv(sim::MultiDomainSimulation)
+    D, bc = only(filter(pair -> is_exact_nnopinf_pair(pair[2]), dn_dirichlet_sides(sim)))
+    F = self_subsim_of(bc)
+    R = coupled_subsim_of(bc)
+    nbc = coupled_bc_of(bc)
+    integ = R.integrator
+    update_nnopinf_energy!(integ, R.model)
+    reconstruct_fom_fields!(integ, R.solver, R.model)
+    shadow = R.model.fom_model
+    evaluate(shadow, integ.fom_integrator, R.solver.fom_solver)
+    shadow.failed && norma_abort("Invalid reconstructed configuration in NN OpInf energy diagnostic.")
+    ef, kf = blended_subdomain_energy(F)
+    er, kr = integ.stored_energy, integ.kinetic_energy
+    rF = window_reaction(D, bc)
+    fN = nbc.transferred_force
+    B = opinf_interface_basis(R.model.basis, nbc.global_from_local_map)
+    pF = dot(vec(D.velocity[:, bc.global_from_local_map]), rF)
+    pR = dot(integ.velocity, B' * fN)
+    defect = pF + pR
+    # The diagnostic is sampled at every accepted stop. Integrate the
+    # endpoint power defect by the trapezoidal rule, not a claim of exact
+    # nonlinear discrete energy conservation.
+    filename = sim.name * "-energy.csv"
+    t = sim.controller.time
+    cumulative = 0.0
+    fresh = sim.controller.stop == 0 || !isfile(filename)
+    if !fresh
+        lines = readlines(filename)
+        if length(lines) > 1
+            prev = parse.(Float64, split(lines[end], ','))
+            t > prev[1] || norma_abort("Non-increasing NN OpInf energy diagnostic time.")
+            cumulative = prev[end] + 0.5 * (t - prev[1]) * (prev[end-1] + defect)
+        end
+    end
+    open(filename, fresh ? "w" : "a") do io
+        fresh && println(io, "time,fom_strain,fom_kinetic,rom_learned_strain,rom_kinetic,rom_reconstructed_strain,total_learned_hamiltonian,total_reconstructed_energy,power_fom,power_rom,power_defect,cumulative_power_defect")
+        println(io, join((t,ef,kf,er,kr,shadow.strain_energy,ef+kf+er+kr,
+                         ef+kf+shadow.strain_energy+kr,pF,pR,defect,cumulative), ","))
+    end
+    return nothing
+end
+
 function write_energy_csv(sim::MultiDomainSimulation)
+    if any(subsim -> subsim.model isa NeuralNetworkOpInfRom &&
+                     has_exact_nnopinf_neumann(subsim.model), sim.subsims)
+        return write_exact_nnopinf_dn_energy_csv(sim)
+    end
     stored_k, kinetic_k = subdomain_blended_energies(sim)
     total_k = stored_k .+ kinetic_k
     stored = sum(stored_k)

@@ -1407,6 +1407,7 @@ function initialize(sim::MultiDomainSimulation)
         subsim.model isa NeuralNetworkOpInfRom &&
             prepare_exact_nnopinf_initial_state!(subsim, subsim.model)
     end
+    validate_exact_dn_initial_kinematics!(sim)
     # This first snapshot (used only as apply_bcs()'s fallback while every
     # subdomain still has a placeholder zero acceleration) is pushed for FOM
     # subdomains only, matching existing non-restart behavior; ROM neighbors
@@ -1500,6 +1501,7 @@ function initialize(sim::MultiDomainSimulation)
         end
     end
     coupled_initial_acceleration!(sim)
+    validate_exact_dn_initial_kinematics!(sim)
     detect_contact(sim)
     for subsim in sim.subsims
         write_mass_matrix(subsim)
@@ -1634,9 +1636,18 @@ function coupled_initial_acceleration!(sim::MultiDomainSimulation)
                 r.acceleration_jump,
                 r.force_residual,
             )
-            converged &= r.acceleration_jump ≤ rtol && !isnan(r.force_residual) && r.force_residual ≤ rtol
+            if is_exact_nnopinf_pair(bc)
+                atol = matching_absolute_tolerance(sim)
+                converged &= (r.acceleration_jump ≤ rtol || (atol > 0 && r.acceleration_jump_rms ≤ atol)) &&
+                             isfinite(r.force_residual) && r.force_residual ≤ rtol
+            else
+                converged &= r.acceleration_jump ≤ rtol && !isnan(r.force_residual) && r.force_residual ≤ rtol
+            end
         end
         converged && return nothing
+    end
+    if any(bc -> is_exact_nnopinf_pair(bc), pairs)
+        norma_abort("Exact NN OpInf DN initial acceleration/force matching did not converge.")
     end
     norma_log(0, :warning, "Coupled initial acceleration did not converge in `maximum iterations`; continuing.")
     return nothing

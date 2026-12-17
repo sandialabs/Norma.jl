@@ -21,3 +21,11 @@ Set `model: basis inner product: mass` in the ROM deck (as a nested model key).
 For training FOM subdomains set `mass matrix file: mass.npz` in the
 single-domain YAML. The exported sparse mass uses node-major ordering.
 The optional PyTorch extension remains unchanged as a dependency boundary.
+
+The exact DN path rejects incompatible initial displacement/velocity and
+unconverged initial acceleration matching. Set both `unconverged step action`
+and `stalled interface jump action` to `abort`. With `energy output: true`,
+the multidomain CSV distinguishes learned Hamiltonian and reconstructed
+physical energy and records the endpoint interface power defect and its
+trapezoidal integral. Only SPSD operators with consistent physical scaling
+admit the learned energy diagnostic.

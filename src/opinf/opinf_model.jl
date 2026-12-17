@@ -279,3 +279,6 @@ function CubicOpInfRom(params::Parameters)
         reference,
     )
 end
+
+# Implemented by the optional PyTorch extension.
+function update_nnopinf_energy! end

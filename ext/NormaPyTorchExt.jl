@@ -163,6 +163,38 @@ function neural_force_jacobian(model::NeuralNetworkOpInfRom, q)
     return f, stiffness
 end
 
+# The saved stiffness files contain individual operators, not composite models.
+# A physical scalar potential exists for the SPSD operator when input/output
+# scale products are constant. Reject other architectures in exact DN mode.
+function learned_strain_energy(model::NeuralNetworkOpInfRom, q)
+    py"""
+    import torch
+    from nnopinf.operators import PsdLagrangianOperator
+    def _norma_learned_energy(op, q):
+        if not isinstance(op, PsdLagrangianOperator):
+            return float('nan')
+        x = torch.as_tensor(q, dtype=next(op.parameters()).dtype).reshape(1, -1)
+        with torch.no_grad():
+            products = op.input_scalings_ * op.output_scalings_
+            if not torch.isfinite(products).all() or not torch.all(products > 0):
+                return float('nan')
+            if not torch.allclose(products, products[0].expand_as(products), rtol=1.e-12, atol=0.0):
+                return float('nan')
+            inputs = {op.acts_on_name_: x}
+            return float((-products[0] * op._net(op._scale_inputs(inputs))).item())
+    """
+    return sum(Float64(py"_norma_learned_energy"(op, q)) for op in model.nn_model) / length(model.nn_model)
+end
+
+function Norma.update_nnopinf_energy!(integrator::RomNewmark, model::NeuralNetworkOpInfRom)
+    integrator.stored_energy = learned_strain_energy(model, integrator.displacement)
+    integrator.kinetic_energy = 0.5 * dot(integrator.velocity, integrator.velocity)
+    if Norma.has_exact_nnopinf_neumann(model) && !isfinite(integrator.stored_energy)
+        Norma.norma_abort("Exact NN OpInf DN requires SPSD operators with a finite physical scalar potential.")
+    end
+    return nothing
+end
+
 # For the constrained Neumann ROM, initial acceleration must solve the learned
 # equations, not project a different full-order restoring force.
 function Norma.initialize(integrator::RomNewmark, solver::RomHessianMinimizer,
@@ -177,6 +209,7 @@ function Norma.initialize(integrator::RomNewmark, solver::RomHessianMinimizer,
     f, _ = neural_force_jacobian(model, integrator.displacement)
     integrator.acceleration .= f + model.reduced_boundary_forcing
     Norma.reconstruct_fom_fields!(integrator, solver, model)
+    Norma.update_nnopinf_energy!(integrator, model)
     return nothing
 end
 

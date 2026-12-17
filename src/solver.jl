@@ -1211,6 +1211,9 @@ function solve(integrator::TimeIntegrator, solver::Solver, model::Model)
         end
     end
     report_unconverged_solve(solver, model, iteration_number - 1)
+    if model isa NeuralNetworkOpInfRom && integrator isa RomNewmark
+        update_nnopinf_energy!(integrator, model)
+    end
     # Recompute FOM internal force after ROM converges so it is current for
     # any subsequent BC or history queries (e.g. Schwarz Neumann transfer).
     # Only needed when this subdomain sends Neumann data (i.e., applies Dirichlet).

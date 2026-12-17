@@ -161,6 +161,7 @@ end
 
 function apply_bcs(model::RomModel)
     model.reduced_boundary_forcing[:] .= 0.0
+    fill!(model.fom_model.boundary_force, 0.0)
     for boundary_condition in model.boundary_conditions
         apply_bc(model, boundary_condition)
     end

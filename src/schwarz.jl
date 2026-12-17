@@ -1396,8 +1396,36 @@ function validate_nnopinf_matching_pair(s1, b1, s2, b2)
         isapprox(i.time_step, D.parent.controller.time_step; rtol=1e-12) ||
             norma_abort("NN OpInf matching requires one step per Schwarz stop")
     end
+    !d.swap_bcs && !n.swap_bcs || norma_abort("Exact NN OpInf DN forbids role swapping.")
+    get(D.parent.params, "unconverged step action", "abort") == "abort" ||
+        norma_abort("Exact NN OpInf DN requires unconverged step action: abort.")
+    get(D.parent.params, "stalled interface jump action", "abort") == "abort" ||
+        norma_abort("Exact NN OpInf DN requires stalled interface jump action: abort.")
     N.solver isa RomHessianMinimizer && !N.solver.use_line_search ||
         norma_abort("NN OpInf matching requires a ROM Hessian minimizer without line search")
+    return nothing
+end
+
+is_exact_nnopinf_pair(bc) = is_constrained_dn(bc) && bc.is_dirichlet &&
+    coupled_subsim_of(bc).model isa NeuralNetworkOpInfRom
+
+# Check before the initial Dirichlet exchange can overwrite an incompatible
+# independently specified FOM interface state.
+function validate_exact_dn_initial_kinematics!(sim::MultiDomainSimulation)
+    rtol = matching_relative_tolerance(sim)
+    atol = matching_absolute_tolerance(sim)
+    for (model, bc) in dn_dirichlet_sides(sim)
+        is_exact_nnopinf_pair(bc) || continue
+        N = coupled_subsim_of(bc)
+        B = opinf_interface_basis(N.model.basis, partner_node_map(bc))
+        for (label, Dfield, qfield) in (("displacement", model.displacement, N.integrator.displacement),
+                                        ("velocity", model.velocity, N.integrator.velocity))
+            relative, rms = dn_one_sided_jump(bc.square_projector, bc.dirichlet_projector,
+                Dfield[:, bc.global_from_local_map], reshape(B * qfield, 3, :))
+            relative ≤ rtol || (atol > 0 && rms ≤ atol) ||
+                norma_abort("Exact NN OpInf DN incompatible initial $label: relative jump $relative, RMS $rms.")
+        end
+    end
     return nothing
 end
 

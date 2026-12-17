@@ -10,6 +10,10 @@ function write_stop_csv(sim::SingleDomainSimulation, model::RomModel)
     prefix = sim.name * "-"
     reduced_states_filename = prefix * "reduced-states" * index_string * ".csv"
     writedlm(reduced_states_filename, model.reduced_state)
+    reconstruct_fom_fields!(sim.integrator, sim.solver, model)
+    if model isa NeuralNetworkOpInfRom && sim.integrator isa RomNewmark
+        update_nnopinf_energy!(sim.integrator, model)
+    end
     write_stop_csv(sim, model.fom_model)
     return nothing
 end
