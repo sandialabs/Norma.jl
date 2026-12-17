@@ -1393,6 +1393,10 @@ end
 function initialize(sim::MultiDomainSimulation)
     initialize_bc_projectors(sim)
     apply_ics(sim)
+    for subsim in sim.subsims
+        subsim.model isa NeuralNetworkOpInfRom &&
+            prepare_exact_nnopinf_initial_state!(subsim, subsim.model)
+    end
     # This first snapshot (used only as apply_bcs()'s fallback while every
     # subdomain still has a placeholder zero acceleration) is pushed for FOM
     # subdomains only, matching existing non-restart behavior; ROM neighbors
@@ -1401,7 +1405,8 @@ function initialize(sim::MultiDomainSimulation)
     # gives every subdomain — FOM and ROM alike — a real Schwarz-coupled
     # snapshot to interpolate from.
     for (subsim_index, subsim) in enumerate(sim.subsims)
-        if subsim.model isa SolidMechanics
+        if subsim.model isa SolidMechanics ||
+            (subsim.model isa NeuralNetworkOpInfRom && has_exact_nnopinf_neumann(subsim.model))
             save_history_snapshot(sim.controller, subsim, subsim_index)
         end
     end

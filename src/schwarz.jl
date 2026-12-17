@@ -1289,7 +1289,7 @@ function compute_constrained_dn_projectors!(
 end
 
 function compute_constrained_dn_projectors!(
-    dst_model::SolidMechanics, dst_bc::SolidMechanicsNonOverlapSchwarzBoundaryCondition
+    dst_model::Union{SolidMechanics,NeuralNetworkOpInfRom}, dst_bc::SolidMechanicsNonOverlapSchwarzBoundaryCondition
 )
     # The pair is processed once; the partner's pass finds its operators set.
     if size(dst_bc.dirichlet_projector, 1) > 0
@@ -1297,11 +1297,12 @@ function compute_constrained_dn_projectors!(
     end
     dst_sim = self_subsim_of(dst_bc)
     src_sim = coupled_subsim_of(dst_bc)
-    if !(dst_sim.model isa SolidMechanics) || !(src_sim.model isa SolidMechanics)
-        norma_abort("`matching` requires full order (solid mechanics) models on both sides of the pair.")
-    end
-    src_model = src_sim.model
     src_bc = coupled_bc_of(dst_bc)
+    if !(dst_sim.model isa SolidMechanics && src_sim.model isa SolidMechanics)
+        validate_nnopinf_matching_pair(dst_sim, dst_bc, src_sim, src_bc)
+    end
+    dst_model = get_fom_model(dst_sim)
+    src_model = get_fom_model(src_sim)
     if !(src_bc isa SolidMechanicsNonOverlapSchwarzBoundaryCondition) || !src_bc.constrained
         norma_abort(
             "`matching` must be set on BOTH sides of a Schwarz DN nonoverlap pair " *
@@ -1365,6 +1366,38 @@ function compute_constrained_dn_projectors!(
         pu_error_D,
         pu_error_N,
     )
+    return nothing
+end
+
+# Only the FOM may prescribe displacement. The ROM includes all its interface
+# coordinates in the trial space, so projected nodal forces are work conjugate.
+function validate_nnopinf_matching_pair(s1, b1, s2, b2)
+    b2 isa SolidMechanicsNonOverlapSchwarzBoundaryCondition && b2.constrained ||
+        norma_abort("NN OpInf matching requires matching DN conditions on both sides")
+    D, N, d, n = b1.is_dirichlet ? (s1, s2, b1, b2) : (s2, s1, b2, b1)
+    D.model isa SolidMechanics && N.model isa NeuralNetworkOpInfRom &&
+        d.is_dirichlet && !n.is_dirichlet ||
+        norma_abort("NN OpInf matching requires FOM Dirichlet and NN ROM Neumann roles")
+    D.integrator isa Newmark && N.integrator isa RomNewmark ||
+        norma_abort("NN OpInf matching requires Newmark on both sides")
+    d.constraint == :displacement && n.constraint == :displacement ||
+        norma_abort("NN OpInf matching requires matching: displacement")
+    !d.direct_solve && !n.direct_solve && !d.window_end_constraint && !n.window_end_constraint ||
+        norma_abort("NN OpInf matching only supports iterative every-substep coupling")
+    length(D.model.boundary_conditions) == 1 && length(N.model.boundary_conditions) == 1 ||
+        norma_abort("NN OpInf matching initially supports only a single interface and no external BCs")
+    D.parent.num_domains == 2 ||
+        norma_abort("NN OpInf matching initially supports two domains")
+    all(m -> m isa Elastic, D.model.materials) && all(m -> m isa Elastic, N.model.fom_model.materials) ||
+        norma_abort("NN OpInf matching requires conservative elastic materials")
+    for i in (D.integrator, N.integrator)
+        i.β == 0.25 && i.γ == 0.5 && i.minimum_time_step == i.maximum_time_step ||
+            norma_abort("NN OpInf matching requires fixed-step average-acceleration Newmark")
+        isapprox(i.time_step, D.parent.controller.time_step; rtol=1e-12) ||
+            norma_abort("NN OpInf matching requires one step per Schwarz stop")
+    end
+    N.solver isa RomHessianMinimizer && !N.solver.use_line_search ||
+        norma_abort("NN OpInf matching requires a ROM Hessian minimizer without line search")
     return nothing
 end
 
@@ -1505,7 +1538,7 @@ end
 function check_constrained_integrators(sim_1::SingleDomainSimulation, sim_2::SingleDomainSimulation, constraint::Symbol)
     for sim_k in (sim_1, sim_2)
         integrator = sim_k.integrator
-        if !(integrator isa Newmark || integrator isa CentralDifference)
+        if !(integrator isa Newmark || integrator isa RomNewmark || integrator isa CentralDifference)
             norma_abort(
                 "`matching` requires Newmark or central difference integrators; " *
                 "subdomain '$(sim_k.name)' uses $(typeof(integrator)).",
@@ -1526,7 +1559,7 @@ function check_constrained_integrators(sim_1::SingleDomainSimulation, sim_2::Sin
         end
         i_1 = sim_1.integrator
         i_2 = sim_2.integrator
-        same_newmark = i_1 isa Newmark && i_2 isa Newmark && i_1.β == i_2.β && i_1.γ == i_2.γ && i_1.β > 0.0
+        same_newmark = i_1 isa Union{Newmark,RomNewmark} && i_2 isa Union{Newmark,RomNewmark} && i_1.β == i_2.β && i_1.γ == i_2.γ && i_1.β > 0.0
         if !same_newmark
             norma_abort(
                 "`matching: displacement` requires both members of the pair to be Newmark " *
@@ -2241,12 +2274,17 @@ function dn_substep_residuals(sim::MultiDomainSimulation, bc::SolidMechanicsCons
     jv = ju = jv_rms = ju_rms = 0.0
     # The partner's fields are interpolated on its interface rows only.
     n_dofs = node_dofs(n_map)
+    rom_trace = n_sim.model isa NeuralNetworkOpInfRom ? opinf_interface_basis(n_sim.model.basis, n_map) : nothing
     for (k, t) in enumerate(d_times)
         t > t_start + tol_t || continue
         # A window-end-constrained side matches at the end of the window only.
         bc.window_end_constraint && k < length(d_times) && continue
-        v_N = nodal(interpolate(n_times, controller.velo_hist[n_id], t, n_dofs))
-        u_N = nodal(interpolate(n_times, controller.disp_hist[n_id], t, n_dofs))
+        v_N = rom_trace === nothing ?
+            nodal(interpolate(n_times, controller.velo_hist[n_id], t, n_dofs)) :
+            nodal(rom_trace * interpolate(n_times, controller.velo_hist[n_id], t))
+        u_N = rom_trace === nothing ?
+            nodal(interpolate(n_times, controller.disp_hist[n_id], t, n_dofs)) :
+            nodal(rom_trace * interpolate(n_times, controller.disp_hist[n_id], t))
         r_v, rms_v = dn_one_sided_jump(W_D, P, nodal(controller.velo_hist[d_id][k])[:, d_map], v_N)
         r_u, rms_u = dn_one_sided_jump(W_D, P, nodal(controller.disp_hist[d_id][k])[:, d_map], u_N)
         jv = max(jv, r_v)
@@ -2753,7 +2791,10 @@ end
 # Projected interface trace Π_D q_N of a partner field q (all degrees of
 # freedom of the Neumann side, interleaved components), as a vector.
 function constrained_partner_trace(bc::SolidMechanicsSchwarzBoundaryCondition, field::AbstractVector{Float64})
-    q_N = reshape(field, 3, :)[:, partner_node_map(bc)]
+    partner = coupled_subsim_of(bc).model
+    q_N = partner isa NeuralNetworkOpInfRom && is_constrained_dn(bc) ?
+        reshape(opinf_interface_basis(partner.basis, partner_node_map(bc)) * field, 3, :) :
+        reshape(field, 3, :)[:, partner_node_map(bc)]
     return vec(transpose(bc.dirichlet_projector * transpose(q_N)))
 end
 

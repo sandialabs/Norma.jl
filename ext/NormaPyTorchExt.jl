@@ -138,11 +138,8 @@ function apply_bc_detail(model::NeuralNetworkOpInfRom, bc::SolidMechanicsOpInfOv
     end
 end
 
-function evaluate(integrator::RomNewmark, solver::RomHessianMinimizer, model::NeuralNetworkOpInfRom)
-    beta = integrator.β
-    dt = integrator.time_step
-    num_dof, = size(model.free_dofs)
-    I = Matrix{Float64}(LinearAlgebra.I, num_dof, num_dof)
+function neural_force_jacobian(model::NeuralNetworkOpInfRom, q)
+    num_dof = length(q)
     py"""
     import numpy as np
     import torch
@@ -155,7 +152,7 @@ function evaluate(integrator::RomNewmark, solver::RomHessianMinimizer, model::Ne
     ensemble_size = size(model.nn_model)[1]
     stiffness = zeros(num_dof, num_dof)
     f = zeros(num_dof)
-    model_inputs = py"setup_inputs"(solver.solution)
+    model_inputs = py"setup_inputs"(q)
     for i in 1:ensemble_size
         ft, Kt = model.nn_model[i].forward(model_inputs; return_jacobian=true)
         f += torch_tensor_vector(ft)
@@ -163,9 +160,39 @@ function evaluate(integrator::RomNewmark, solver::RomHessianMinimizer, model::Ne
     end
     stiffness = stiffness ./ ensemble_size
     f = f ./ ensemble_size
+    return f, stiffness
+end
+
+# For the constrained Neumann ROM, initial acceleration must solve the learned
+# equations, not project a different full-order restoring force.
+function Norma.initialize(integrator::RomNewmark, solver::RomHessianMinimizer,
+                          model::NeuralNetworkOpInfRom; include_schwarz_rows::Bool=false)
+    if !Norma.has_exact_nnopinf_neumann(model)
+        return invoke(Norma.initialize, Tuple{RomNewmark,RomHessianMinimizer,Norma.RomModel},
+                      integrator, solver, model; include_schwarz_rows=include_schwarz_rows)
+    end
+    integrator.displacement .= model.reduced_state
+    integrator.velocity .= model.reduced_velocity
+    solver.solution .= model.reduced_state
+    f, _ = neural_force_jacobian(model, integrator.displacement)
+    integrator.acceleration .= f + model.reduced_boundary_forcing
+    Norma.reconstruct_fom_fields!(integrator, solver, model)
+    return nothing
+end
+
+function evaluate(integrator::RomNewmark, solver::RomHessianMinimizer, model::NeuralNetworkOpInfRom)
+    beta = integrator.β
+    dt = integrator.time_step
+    num_dof = length(model.free_dofs)
+    I = Matrix{Float64}(LinearAlgebra.I, num_dof, num_dof)
+    f, stiffness = neural_force_jacobian(model, solver.solution)
     LHS = I / (dt * dt * beta) - stiffness
     RHS = model.reduced_boundary_forcing + 1.0 / (dt * dt * beta) .* integrator.disp_pre
-    residual = RHS - LHS * solver.solution
+    residual = if Norma.has_exact_nnopinf_neumann(model)
+        model.reduced_boundary_forcing + f - (solver.solution - integrator.disp_pre) / (dt * dt * beta)
+    else
+        RHS - LHS * solver.solution
+    end
     solver.hessian[:, :] = LHS
     solver.gradient[:] = -residual
     if any(!isfinite, solver.gradient)

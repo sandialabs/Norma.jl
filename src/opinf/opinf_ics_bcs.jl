@@ -266,3 +266,50 @@ function find_point_in_mesh(point::Vector{Float64}, model::RomModel, block_id::I
     node_indices, ξ, found = find_point_in_mesh(point, model.fom_model, block_id, tol)
     return node_indices, ξ, found
 end
+
+
+# Map reduced coordinates to the interface's interleaved nodal coordinates.
+opinf_interface_basis(basis::AbstractArray{Float64,3}, nodes::Vector{Int64}) =
+    reshape(basis[:, nodes, :], 3 * length(nodes), size(basis, 3))
+
+function has_exact_nnopinf_neumann(model::NeuralNetworkOpInfRom)
+    return any(bc -> bc isa SolidMechanicsNonOverlapSchwarzBoundaryCondition &&
+                     bc.constrained && !bc.is_dirichlet, model.boundary_conditions)
+end
+
+# No learned boundary operator: Galerkin projection of the exact reciprocal
+# nodal load. coupling_weak_nbc also records the force for matching diagnostics.
+function apply_bc_detail(model::NeuralNetworkOpInfRom, bc::SolidMechanicsNonOverlapSchwarzBoundaryCondition)
+    bc.constrained && !bc.is_dirichlet ||
+        norma_abort("NN OpInf nonoverlap requires constrained Neumann coupling")
+    all(model.fom_model.free_dofs[interface_dofs(bc)]) ||
+        norma_abort("NN OpInf Neumann interface DOFs must be free")
+    model.fom_model.time = model.time
+    coupling_weak_nbc(model.fom_model, bc)
+    B = opinf_interface_basis(model.basis, bc.global_from_local_map)
+    model.reduced_boundary_forcing .+= B' * bc.transferred_force
+    return nothing
+end
+
+# Prepare mass-normalized initial coordinates before any coupling snapshots
+# are taken. The full mass assembly is offline/initialization work only.
+function prepare_exact_nnopinf_initial_state!(subsim::SingleDomainSimulation, model::NeuralNetworkOpInfRom)
+    has_exact_nnopinf_neumann(model) || return nothing
+    fom = model.fom_model
+    integ = subsim.integrator
+    fom.compute_mass = true
+    evaluate(fom, integ.fom_integrator, subsim.solver.fom_solver)
+    fom.failed && norma_abort("NN OpInf initial mass assembly failed")
+    Phi = reshape(model.basis, :, size(model.basis, 3))
+    MPhi = fom.mass * Phi
+    Mr = Phi' * MPhi
+    isapprox(Mr, Matrix{Float64}(I, size(Mr)...); rtol=1e-8, atol=1e-10) ||
+        norma_abort("NN OpInf matching requires a physically mass-normalized ROM basis")
+    model.reduced_state .= MPhi' * vec(fom.displacement)
+    model.reduced_velocity .= MPhi' * vec(fom.velocity)
+    integ.displacement .= model.reduced_state
+    integ.velocity .= model.reduced_velocity
+    subsim.solver.solution .= model.reduced_state
+    reconstruct_fom_fields!(integ, subsim.solver, model)
+    return nothing
+end
