@@ -71,6 +71,7 @@ const TOP_LEVEL_SINGLE_KEYS = Set([
     "name",
     "input mesh file",
     "output mesh file",
+    "mass matrix file",
     "time integrator",
     "solver",
     "model",
@@ -183,6 +184,7 @@ const MODEL_KEYS = Set([
     "model-directory",
     "ensemble-size",
     "rbf-type",
+    "basis inner product",
 ])
 
 const NODAL_RECOVERY_KEYS = Set(["method", "stress", "von mises stress", "internal variables", "deformation gradient"])

@@ -20,6 +20,8 @@ function RBFKernelROM(params::Parameters)
     )
 
     basis = opinf_rom["basis"]
+    basis_inner_product = basis_inner_product_from_params(params)
+    basis_projector = initial_basis_projector(basis, basis_inner_product)
     _, _, reduced_dim = size(basis)
     num_dofs = reduced_dim
     time = 0.0
@@ -37,6 +39,9 @@ function RBFKernelROM(params::Parameters)
         opinf_rom,
         forcing,
         basis,
+        basis_inner_product,
+        basis_projector,
+        BitVector(),
         reduced_state,
         reduced_velocity,
         reduced_boundary_forcing,

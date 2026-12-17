@@ -11,6 +11,9 @@ mutable struct RBFKernelROM <: OpInfModel
     opinf_rom::Dict{Any,Any}
     forcing::Vector{Float64}
     basis::Array{Float64}
+    basis_inner_product::Symbol
+    basis_projector::Matrix{Float64}
+    projector_free_dofs::BitVector
     reduced_state::Vector{Float64}
     reduced_velocity::Vector{Float64}
     reduced_boundary_forcing::Vector{Float64}

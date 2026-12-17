@@ -1078,54 +1078,11 @@ end
 # are updated in-place.  The shadow FOM fields are assumed to be current
 # before this function is called.
 function _project_fom_to_rom!(rom::OpInfModel)
-    basis = rom.basis                   # (n_var, n_node_basis, n_mode)
+    prepare_basis_projector!(rom)
     fom = rom.fom_model
-    _, _, n_mode = size(basis)
-
-    u = fom.displacement  # (n_var, n_nodes_fom)
-    v = fom.velocity
-    a = fom.acceleration
-    # Use the actual FOM node count, not the basis middle dimension.  The
-    # basis array may have been generated with a different mesh or padded with
-    # extra entries, so size(basis, 2) can exceed the number of FOM nodes and
-    # must not be used to bound the node loop (it would produce out-of-bounds
-    # accesses into fom.free_dofs).  This matches the pattern used everywhere
-    # else in the codebase (e.g. reconstruct_fom_fields!).
-    n_nodes_fom = size(u, 2)
-
-    q̂_u = zeros(n_mode)
-    q̂_v = zeros(n_mode)
-    q̂_a = zeros(n_mode)
-
-    for j in 1:n_nodes_fom
-        x_dof = 3 * (j - 1) + 1
-        y_dof = 3 * (j - 1) + 2
-        z_dof = 3 * (j - 1) + 3
-        for k in 1:n_mode
-            if fom.free_dofs[x_dof]
-                q̂_u[k] += basis[1, j, k] * u[1, j]
-                q̂_v[k] += basis[1, j, k] * v[1, j]
-                q̂_a[k] += basis[1, j, k] * a[1, j]
-            end
-            if fom.free_dofs[y_dof]
-                q̂_u[k] += basis[2, j, k] * u[2, j]
-                q̂_v[k] += basis[2, j, k] * v[2, j]
-                q̂_a[k] += basis[2, j, k] * a[2, j]
-            end
-            if fom.free_dofs[z_dof]
-                q̂_u[k] += basis[3, j, k] * u[3, j]
-                q̂_v[k] += basis[3, j, k] * v[3, j]
-                q̂_a[k] += basis[3, j, k] * a[3, j]
-            end
-        end
-    end
-
-    rom.reduced_state .= q̂_u
-    rom.reduced_velocity .= q̂_v
-    # Sync the ROM's time from its shadow FOM.
+    rom.reduced_state .= project_fom_field(rom, fom.displacement; free_only=true)
+    rom.reduced_velocity .= project_fom_field(rom, fom.velocity; free_only=true)
     rom.time = fom.time
-
-    norma_logf(1, :swap, "_project_fom_to_rom!: projected %d FOM DOFs onto %d ROM modes", 3 * n_nodes_fom, n_mode)
     return nothing
 end
 
@@ -1176,20 +1133,7 @@ function _sync_integrator_from_model!(integrator::TimeIntegrator, model::OpInfMo
     # velocity predictors (e.g. ½dt²(1-2β)·a), producing a spurious one-step
     # transient right at the swap time, even though correct() will eventually
     # recompute a consistent acceleration once the solve converges.
-    basis = model.basis
-    fom = model.fom_model
-    n_var, _, n_mode = size(basis)
-    n_nodes_fom = size(fom.acceleration, 2)
-    fill!(integrator.acceleration, 0.0)
-    for j in 1:n_nodes_fom
-        for k in 1:n_mode
-            for v in 1:n_var
-                dof_index = 3 * (j - 1) + v
-                if fom.free_dofs[dof_index]
-                    integrator.acceleration[k] += basis[v, j, k] * fom.acceleration[v, j]
-                end
-            end
-        end
-    end
+    prepare_basis_projector!(model)
+    integrator.acceleration .= project_fom_field(model, model.fom_model.acceleration; free_only=true)
     return nothing
 end

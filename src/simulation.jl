@@ -1381,12 +1381,22 @@ function apply_bcs(sim::MultiDomainSimulation)
     end
 end
 
+function prepare_rom_basis_projection!(sim::SingleDomainSimulation)
+    model = sim.model
+    model isa OpInfModel || return nothing
+    prepare_basis_projector!(model; reuse_fom_mass=sim.integrator isa RomNewmark)
+    model.basis_inner_product == :mass && project_rom_initial_conditions!(sim.params, model)
+    return nothing
+end
+
 function initialize(sim::SingleDomainSimulation)
     apply_ics(sim)
     apply_bcs(sim)
+    prepare_rom_basis_projection!(sim)
     log_dof_counts(sim.model)
     initialize(sim.integrator, sim.solver, sim.model)
     save_curr_state(sim)
+    write_mass_matrix(sim)
     return nothing
 end
 
@@ -1412,6 +1422,7 @@ function initialize(sim::MultiDomainSimulation)
     end
     apply_bcs(sim)
     for subsim in sim.subsims
+        prepare_rom_basis_projection!(subsim)
         log_dof_counts(subsim.model)
         initialize(subsim.integrator, subsim.solver, subsim.model)
         save_curr_state(subsim)
@@ -1490,6 +1501,9 @@ function initialize(sim::MultiDomainSimulation)
     end
     coupled_initial_acceleration!(sim)
     detect_contact(sim)
+    for subsim in sim.subsims
+        write_mass_matrix(subsim)
+    end
     return nothing
 end
 

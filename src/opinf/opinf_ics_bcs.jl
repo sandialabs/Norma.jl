@@ -140,42 +140,23 @@ end
 ## only reachable once a NeuralNetworkOpInfRom has been constructed, which already
 ## requires the PyCall extension.
 
-function apply_ics(params::Parameters, model::RomModel, integrator::TimeIntegrator, solver::Solver)
-    ## Need to create a fake time integrator and solver for the FOM IC routine
-    apply_ics(params, model.fom_model, integrator.fom_integrator, solver.fom_solver)
-    # The FOM displacement/velocity arrays are nonzero (and must be projected
-    # onto the reduced basis below) in two mutually-exclusive cases: an explicit
-    # `initial conditions:` block (just applied above), or a `restart:` snapshot
-    # (applied directly to model.fom_model.displacement/velocity inside
-    # SolidMechanics() construction, before this function ever runs — see
-    # model.jl and process_restart!() in simulation.jl). Without this check,
-    # reduced_state/reduced_velocity would silently stay at their
-    # zero-initialized default on restart, discarding the restored FOM state.
-    has_ics = haskey(params, "initial conditions")
-    is_restart = get(params, "restart_info", nothing) !== nothing
-    if !has_ics && !is_restart
-        return nothing
-    end
-    n_var, n_node, n_mode = size(model.basis)
-    n_var_fom, n_node_fom = size(model.fom_model.displacement)
-    # Make sure basis is the right size
-    if n_var != n_var_fom || n_node != n_node_fom
+function has_rom_initial_state(params::Parameters)
+    return haskey(params, "initial conditions") || get(params, "restart_info", nothing) !== nothing
+end
+
+function project_rom_initial_conditions!(params::Parameters, model::OpInfModel)
+    has_rom_initial_state(params) || return nothing
+    size(model.fom_model.displacement) == size(model.basis)[1:2] ||
         norma_abort("Basis is wrong size")
-    end
-    # project onto basis
-    for k in 1:n_mode
-        model.reduced_state[k] = 0.0
-        model.reduced_velocity[k] = 0.0
-        for j in 1:n_node
-            for n in 1:n_var
-                model.reduced_state[k] += model.basis[n, j, k] * model.fom_model.displacement[n, j]
-                model.reduced_velocity[k] += model.basis[n, j, k] * (model.fom_model.velocity[n, j])
-            end
-        end
-    end
-    if is_restart
-        norma_log(0, :restart, "Projected restarted FOM displacement/velocity onto the reduced basis.")
-    end
+    model.reduced_state .= project_fom_field(model, model.fom_model.displacement)
+    model.reduced_velocity .= project_fom_field(model, model.fom_model.velocity)
+    return nothing
+end
+
+function apply_ics(params::Parameters, model::OpInfModel, integrator::TimeIntegrator, solver::Solver)
+    apply_ics(params, model.fom_model, integrator.fom_integrator, solver.fom_solver)
+    model.basis_inner_product == :euclidean && project_rom_initial_conditions!(params, model)
+    return nothing
 end
 
 function apply_bcs(model::RomModel)
@@ -297,16 +278,11 @@ function prepare_exact_nnopinf_initial_state!(subsim::SingleDomainSimulation, mo
     has_exact_nnopinf_neumann(model) || return nothing
     fom = model.fom_model
     integ = subsim.integrator
-    fom.compute_mass = true
-    evaluate(fom, integ.fom_integrator, subsim.solver.fom_solver)
-    fom.failed && norma_abort("NN OpInf initial mass assembly failed")
-    Phi = reshape(model.basis, :, size(model.basis, 3))
-    MPhi = fom.mass * Phi
-    Mr = Phi' * MPhi
-    isapprox(Mr, Matrix{Float64}(I, size(Mr)...); rtol=1e-8, atol=1e-10) ||
-        norma_abort("NN OpInf matching requires a physically mass-normalized ROM basis")
-    model.reduced_state .= MPhi' * vec(fom.displacement)
-    model.reduced_velocity .= MPhi' * vec(fom.velocity)
+    all(fom.free_dofs) || norma_abort("Exact Neumann ROM requires all DOFs free.")
+    model.basis_inner_product == :mass || norma_abort("Exact Neumann ROM requires basis inner product: mass")
+    prepare_basis_projector!(model; reuse_fom_mass=true)
+    model.reduced_state .= project_fom_field(model, fom.displacement)
+    model.reduced_velocity .= project_fom_field(model, fom.velocity)
     integ.displacement .= model.reduced_state
     integ.velocity .= model.reduced_velocity
     subsim.solver.solution .= model.reduced_state

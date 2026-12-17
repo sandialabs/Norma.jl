@@ -1617,3 +1617,40 @@ function get_block_connectivity(mesh::ExodusDatabase, block_id::Integer)
     conn = Exodus.read_block_connectivity(mesh, Int32(block_id), num_elements * num_nodes)
     return reshape(conn, (num_elements, num_nodes))
 end
+
+
+# Reference-configuration mass assembly for ROM projection, independent of
+# constitutive state. Match the current block quadrature (including tet10).
+function assemble_consistent_mass_matrix(model::SolidMechanics)
+    model.mesh_smoothing && norma_abort("Mass ROM projection requires a physical reference mesh.")
+    rows = Int64[]
+    cols = Int64[]
+    values = Float64[]
+    n = size(model.reference, 2)
+    for (bi, block) in enumerate(model.blocks)
+        special = block.element_type == COMPOSITE_TETRA10
+        N = special ? block.mass_N : block.N
+        dN = special ? block.mass_dN : block.dN
+        weights = special ? block.mass_weights : block.weights
+        bw = special ? nothing : assembly_block_weights(model, bi)
+        density = model.materials[bi].ρ
+        for e in axes(block.connectivity, 2)
+            nodes = view(block.connectivity, :, e)
+            X = model.reference[:, nodes]
+            Me = zeros(length(nodes), length(nodes))
+            for k in eachindex(weights)
+                J = det(dN[:, :, k] * X')
+                J > 0 && isfinite(J) || norma_abort("Invalid reference Jacobian in ROM projection mass.")
+                w = density * J * weights[k] * (bw === nothing ? 1.0 : bw[e][k])
+                Np = N[:, k]
+                Me .+= w .* (Np * Np')
+            end
+            for b in eachindex(nodes), a in eachindex(nodes), c in 1:3
+                push!(rows, 3 * (nodes[a] - 1) + c)
+                push!(cols, 3 * (nodes[b] - 1) + c)
+                push!(values, Me[a, b])
+            end
+        end
+    end
+    return sparse(rows, cols, values, 3n, 3n)
+end

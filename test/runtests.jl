@@ -203,6 +203,7 @@ const indexed_test_files = [
     (162, "adaptivity-relaxation.jl"),
     (163, "transfer-operators-curved.jl"),
     (164, "opinf-work-conjugate-transfer.jl"),
+    (165, "opinf-mass-projection.jl"),
 ]
 
 # Neural-network OpInf tests. These load the optional PyCall dependency to reach

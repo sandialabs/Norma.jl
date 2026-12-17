@@ -89,12 +89,12 @@ function apply_bc(model::NeuralNetworkOpInfRom, bc::SolidMechanicsOpInfDirichlet
     name = "u-" * bc.name * "-" * offset_name
     jdict = PyDict(Dict(name => model_inputs))
     ensemble_size = size(bc.nn_model)[1]
+    local_reduced_forcing = zeros(length(model.reduced_boundary_forcing))
     for i in 1:ensemble_size
-        reduced_forcing = bc.nn_model[i].forward(jdict)
-        reduced_forcing = torch_tensor_vector(reduced_forcing)
-        model.reduced_boundary_forcing[:] += reduced_forcing
+        local_reduced_forcing .+= torch_tensor_vector(bc.nn_model[i].forward(jdict))
     end
-    return model.reduced_boundary_forcing[:] = model.reduced_boundary_forcing[:] ./ ensemble_size
+    model.reduced_boundary_forcing .+= local_reduced_forcing ./ ensemble_size
+    return nothing
 end
 
 function apply_bc_detail(model::NeuralNetworkOpInfRom, bc::SolidMechanicsOpInfOverlapSchwarzBoundaryCondition)
@@ -168,7 +168,7 @@ end
 function Norma.initialize(integrator::RomNewmark, solver::RomHessianMinimizer,
                           model::NeuralNetworkOpInfRom; include_schwarz_rows::Bool=false)
     if !Norma.has_exact_nnopinf_neumann(model)
-        return invoke(Norma.initialize, Tuple{RomNewmark,RomHessianMinimizer,Norma.RomModel},
+        return invoke(Norma.initialize, Tuple{RomNewmark,RomHessianMinimizer,Norma.OpInfModel},
                       integrator, solver, model; include_schwarz_rows=include_schwarz_rows)
     end
     integrator.displacement .= model.reduced_state
@@ -187,12 +187,7 @@ function evaluate(integrator::RomNewmark, solver::RomHessianMinimizer, model::Ne
     I = Matrix{Float64}(LinearAlgebra.I, num_dof, num_dof)
     f, stiffness = neural_force_jacobian(model, solver.solution)
     LHS = I / (dt * dt * beta) - stiffness
-    RHS = model.reduced_boundary_forcing + 1.0 / (dt * dt * beta) .* integrator.disp_pre
-    residual = if Norma.has_exact_nnopinf_neumann(model)
-        model.reduced_boundary_forcing + f - (solver.solution - integrator.disp_pre) / (dt * dt * beta)
-    else
-        RHS - LHS * solver.solution
-    end
+    residual = model.reduced_boundary_forcing + f - (solver.solution - integrator.disp_pre) / (dt * dt * beta)
     solver.hessian[:, :] = LHS
     solver.gradient[:] = -residual
     if any(!isfinite, solver.gradient)

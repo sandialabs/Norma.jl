@@ -16,3 +16,8 @@ Initial scope: two elastic domains, no external BCs, fixed equal time
 steps, average-acceleration Newmark, one step per stop, iterative
 matching, no role swapping or window-end matching. This is experimental;
 integration tests with trained models are required before use.
+
+Set `model: basis inner product: mass` in the ROM deck (as a nested model key).
+For training FOM subdomains set `mass matrix file: mass.npz` in the
+single-domain YAML. The exported sparse mass uses node-major ordering.
+The optional PyTorch extension remains unchanged as a dependency boundary.

@@ -109,26 +109,17 @@ function create_time_integrator(params::Parameters, model::RomModel)
 end
 
 function initialize(
-    integrator::RomNewmark, solver::RomHessianMinimizer, model::RomModel; include_schwarz_rows::Bool=false
+    integrator::RomNewmark, solver::RomHessianMinimizer, model::OpInfModel; include_schwarz_rows::Bool=false
 )
     # Compute initial accelerations
     initialize(integrator.fom_integrator, solver.fom_solver, model.fom_model; include_schwarz_rows=include_schwarz_rows)
 
-    # project onto basis
-    n_var, n_node, n_mode = size(model.basis)
+    prepare_basis_projector!(model)
     integrator.displacement[:] = model.reduced_state[:]
     integrator.velocity[:] = model.reduced_velocity[:]
     solver.solution[:] = model.reduced_state[:]
 
-    for k in 1:n_mode
-        integrator.acceleration[k] = 0.0
-        for j in 1:n_node
-            for n in 1:n_var
-                integrator.acceleration[k] +=
-                    model.basis[n, j, k] * integrator.fom_integrator.acceleration[3 * (j - 1) + n]
-            end
-        end
-    end
+    integrator.acceleration .= project_fom_field(model, integrator.fom_integrator.acceleration)
     return nothing
 end
 
@@ -159,25 +150,16 @@ function correct(integrator::RomNewmark, solver::Solver, model::RomModel)
 end
 
 function initialize(
-    integrator::RomCentralDifference, solver::RomExplicitSolver, model::RomModel; include_schwarz_rows::Bool=false
+    integrator::RomCentralDifference, solver::RomExplicitSolver, model::OpInfModel; include_schwarz_rows::Bool=false
 )
     # Compute initial accelerations
     initialize(integrator.fom_integrator, solver.fom_solver, model.fom_model; include_schwarz_rows=include_schwarz_rows)
-    # project onto basis
-    n_var, n_node, n_mode = size(model.basis)
+    prepare_basis_projector!(model)
     integrator.displacement[:] = model.reduced_state[:]
     integrator.velocity[:] = model.reduced_velocity[:]
     solver.solution[:] = model.reduced_state[:]
 
-    for k in 1:n_mode
-        integrator.acceleration[k] = 0.0
-        for j in 1:n_node
-            for n in 1:n_var
-                integrator.acceleration[k] +=
-                    model.basis[n, j, k] * integrator.fom_integrator.acceleration[3 * (j - 1) + n]
-            end
-        end
-    end
+    integrator.acceleration .= project_fom_field(model, integrator.fom_integrator.acceleration)
     return nothing
 end
 
