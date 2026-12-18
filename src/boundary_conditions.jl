@@ -1121,6 +1121,8 @@ function SolidMechanicsPeriodicBoundaryCondition(
     if sim.parent !== nothing
         norma_abort("Periodic boundary conditions apply to single-domain simulations only.")
     end
+    has_structural_elements(sim.model) &&
+        norma_abort("Periodic boundary conditions are not implemented for models with structural elements.")
     integrator_params = get(sim.params, "time integrator", Parameters())
     integrator_type = get(integrator_params, "type", "")
     solver_type = get(get(sim.params, "solver", Parameters()), "type", "")

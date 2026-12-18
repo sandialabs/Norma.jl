@@ -86,6 +86,7 @@ function SolidMechanics(params::Parameters)
         )
     end
     element_block_names = Exodus.read_names(input_mesh, Block)
+    check_structural_input(model_params, element_block_names)
     materials = Vector{Solid}(undef, 0)
     kinematics = Undefined
     for element_block_name in element_block_names
@@ -172,6 +173,7 @@ function SolidMechanics(params::Parameters)
             mass_N,
             mass_dN,
             mass_weights,
+            structural_section(model_params, block_name, element_type, materials[block_index]),
         )
         material = materials[block_index]
         lattice_orientation[block_index] = if has_orientation(material)
@@ -342,6 +344,7 @@ function SolidMechanics(params::Parameters)
         create_element_value_buffers(block_data, num_nodes),
         nothing,
         restart_info !== nothing,
+        body_force_vector(block_data, materials, reference, parse_body_acceleration(model_params)),
     )
 end
 
@@ -1256,7 +1259,8 @@ function evaluate(model::SolidMechanics, integrator::TimeIntegrator, solver::Sol
     materials = model.materials
     num_nodes = size(model.reference, 2)
     num_dofs = 3 * num_nodes
-    body_force_vector = sized_vector!(model.body_force, num_dofs)
+    body_force = sized_vector!(model.body_force, num_dofs)
+    copyto!(body_force, model.constant_body_force)
     buffers = model.value_buffers
     pattern = model.matrix_pattern
     for (block_index, block) in enumerate(model.blocks)
@@ -1318,7 +1322,7 @@ function evaluate(model::SolidMechanics, integrator::TimeIntegrator, solver::Sol
     if flags.compute_mass == true
         model.mass = reduce_element_matrix!(model.mass, pattern, pattern.mass, num_dofs)
     end
-    model.body_force = body_force_vector
+    model.body_force = body_force
     return nothing
 end
 
@@ -1562,7 +1566,7 @@ function evaluate_block!(
     density::Float64,
     element_type::ElementType,
     N::SMatrix{NN,NP,T},
-    dN::SArray{Tuple{3,NN,NP},T},
+    dN::SArray,
     ip_weights::AbstractVector{T},
     mass_N::SMatrix,
     mass_dN::SArray,

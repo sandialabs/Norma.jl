@@ -179,6 +179,85 @@ does, and in one place from LCM:
 | Stress with 5 or 14 points | The projected stress P̄ (2016, eqs. 37–40, for 4 and 5 points) | The stress of F̄ at each point. The nodal forces are the same, and with 4 points so is the stress | As Norma |
 | Mass on curved elements | Exact on the sub-tetrahedra (2021, eq. 50) | As the 2021 paper | The straight-sided matrix scaled by the element volume, a few percent off on a curved element |
 
+## Structural elements
+
+| Key | Required | Default | Meaning |
+|---|---|---|---|
+| `structural elements` | for blocks of surface or line elements | none | map of element-block name → `type` and section |
+
+Each entry has these keys:
+
+| Key | Required | Meaning |
+|---|---|---|
+| `type` | yes | `membrane` or `cable` |
+| `thickness` | for a membrane | reference thickness, positive |
+| `area` | for a cable | reference cross-sectional area, positive |
+
+```yaml
+model:
+  type: solid mechanics
+  structural elements:
+    sheet:
+      type: membrane
+      thickness: 1.0e-03
+    rope:
+      type: cable
+      area: 1.0e-04
+  material:
+    blocks:
+      sheet: rubber
+      rope: rubber
+    rubber:
+      model: neohookean
+      elastic modulus: 1.0e+06
+      Poisson's ratio: 0.3
+      density: 1000.0
+```
+
+A membrane is a surface and a cable is a curve in three dimensions. Their
+kinematics are exact for displacements and rotations of any magnitude, and
+their only unknowns are the three displacements of each node. A membrane uses
+3-node triangles (Exodus names TRI3, SHELL3, TRISHELL3) or 4-node
+quadrilaterals (QUAD4, SHELL4). A cable uses 2-node segments (BAR2, BEAM2,
+TRUSS2). Solid, membrane and cable blocks of one mesh may share nodes.
+
+- **Material.** The three-dimensional material is used with the stress equal
+  to zero in the directions normal to the surface or the curve. A Newton
+  iteration at each integration point determines the normal stretch, and the
+  tangent is condensed accordingly. A finite deformation material is
+  required, which excludes `linear elastic`. A cable also requires an
+  isotropic material.
+- **Saint-Venant Kirchhoff material.** The condition of zero normal stress
+  has no solution of positive thickness when the sum of the in-plane
+  Green-Lagrange strains of a membrane exceeds (1 − ν)/(2ν), with ν Poisson's
+  ratio. For a cable the limit of the axial strain is 1/(2ν). Beyond the
+  limit the evaluation fails, as it does for an inverted solid element.
+- **Stiffness.** Neither element has stiffness in bending. Without tension
+  neither has stiffness against transverse displacements, and in compression
+  that stiffness is negative. A quasi-static analysis therefore needs an
+  initial condition or boundary conditions that put the elements in tension.
+- **Explicit dynamics.** Both estimates of the
+  [critical time step](time-integrators.md) are available. The altitude is
+  the length of a cable element, or the smallest altitude of a membrane
+  element in its surface.
+- **Not implemented.** Nodal recovery, Schwarz coupling and periodic boundary
+  conditions are rejected for models with structural elements.
+
+## Body acceleration
+
+| Key | Required | Default | Meaning |
+|---|---|---|---|
+| `body acceleration` | no | `[0.0, 0.0, 0.0]` | acceleration of a uniform body force, such as gravity: the force per unit reference volume is the density times this vector |
+
+The body acceleration acts on solid and structural elements and is constant in
+time. The overlap matching coupling rejects it.
+
+```yaml
+model:
+  type: solid mechanics
+  body acceleration: [0.0, 0.0, -9.81]
+```
+
 ## Nodal recovery
 
 Optional. Enables L2-projection recovery of element quantities to the nodes for

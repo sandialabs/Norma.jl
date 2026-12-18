@@ -156,6 +156,8 @@ function set_assembly_weights!(subsim::SingleDomainSimulation)
         "The overlap matching coupling does not support composite tet 10 blocks: their mass is integrated with " *
         "a rule of its own, which the weights at the integration points do not cover.",
     )
+    any(!iszero, model.constant_body_force) &&
+        norma_abort("The overlap matching coupling does not support `body acceleration`.")
     ASSEMBLY_WEIGHT_CACHE[model] = get_arlequin_weights(subsim).weights
     set_traction_weights!(subsim)
     model.compute_mass = model.compute_lumped_mass = model.compute_stiffness = true

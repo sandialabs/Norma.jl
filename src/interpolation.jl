@@ -616,13 +616,13 @@ end
 function element_type_from_string(name::AbstractString)::ElementType
     # Exodus writers differ in case (Cubit writes "tetra10").
     s = uppercase(name)
-    if s == "BAR2" || s == "BAR"
+    if s in ("BAR2", "BAR", "BEAM2", "BEAM", "TRUSS2", "TRUSS")
         return BAR2
-    elseif s == "TRI3" || s == "TRI"
+    elseif s in ("TRI3", "TRI", "SHELL3", "TRISHELL3", "TRISHELL")
         return TRI3
     elseif s == "TRI6"
         return TRI6
-    elseif s == "QUAD4" || s == "QUAD"
+    elseif s in ("QUAD4", "QUAD", "SHELL4", "SHELL")
         return QUAD4
     elseif s == "TETRA4" || s == "TETRA"
         return TETRA4

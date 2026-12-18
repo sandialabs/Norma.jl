@@ -90,6 +90,9 @@ struct ElementBlockData
     mass_N::Any
     mass_dN::Any
     mass_weights::Any
+    # The thickness of a membrane or the cross-sectional area of a cable
+    # (structural_elements.jl); one for solid elements.
+    section::Float64
 end
 
 # Anisotropic target for energetic mesh smoothing: a metric tensor field
@@ -206,6 +209,8 @@ mutable struct SolidMechanics <: Model
     # Tracks whether this model was constructed from restart
     # snapshot data 
     restarted::Bool
+    # Nodal forces of the body acceleration, constant (structural_elements.jl).
+    constant_body_force::Vector{Float64}
 end
 
 # Whether a Model subtype's restart snapshot (nodal displacement/velocity)

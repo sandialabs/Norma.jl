@@ -177,6 +177,8 @@ const MODEL_KEYS = Set([
     "size field",
     "metric field",
     "nodal recovery",
+    "structural elements",
+    "body acceleration",
     "stress recovery",
     "recover internal variables",
     "model-file",
@@ -186,6 +188,8 @@ const MODEL_KEYS = Set([
 ])
 
 const NODAL_RECOVERY_KEYS = Set(["method", "stress", "von mises stress", "internal variables", "deformation gradient"])
+
+const STRUCTURAL_ELEMENT_KEYS = Set(["type", "thickness", "area"])
 
 const METRIC_FIELD_KEYS = Set([
     "sizes",
@@ -505,6 +509,15 @@ function validate_model!(messages::Vector{String}, params::Parameters, file::Str
     recovery_params = get(model_params, "nodal recovery", nothing)
     if recovery_params isa AbstractDict
         warn_unknown_keys!(messages, recovery_params, NODAL_RECOVERY_KEYS, "nodal recovery", file)
+    end
+    structural_params = get(model_params, "structural elements", nothing)
+    if structural_params isa AbstractDict
+        for (block, entry) in structural_params
+            entry isa AbstractDict || continue
+            warn_unknown_keys!(
+                messages, entry, STRUCTURAL_ELEMENT_KEYS, "structural elements of block \"$block\"", file
+            )
+        end
     end
     metric_params = get(model_params, "metric field", nothing)
     if metric_params isa AbstractDict
