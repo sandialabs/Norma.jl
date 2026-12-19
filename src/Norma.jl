@@ -42,6 +42,7 @@ include("material_point.jl")            # material point driver; needs constitut
 include("topology.jl")                 # needs model.jl
 include("recovery.jl")
 include("boundary_conditions.jl")
+include("follower_pressure.jl")       # needs solver_types.jl, boundary_conditions.jl
 include("schwarz.jl")
 include("overlap_energy.jl")
 include("field_transfer.jl")

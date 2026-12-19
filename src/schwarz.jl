@@ -3465,6 +3465,7 @@ function _create_bcs(subsim::SingleDomainSimulation)
                 push!(boundary_conditions, boundary_condition)
             elseif bc_type == "Neumann pressure"
                 boundary_condition = SolidMechanicsNeumannPressureBoundaryCondition(input_mesh, bc_setting_params)
+                boundary_condition.follower && check_follower_pressure(subsim.model, boundary_condition.name)
                 push!(boundary_conditions, boundary_condition)
             elseif bc_type == "Surface"
                 boundary_condition = SolidMechanicsSurfaceBoundaryCondition(input_mesh, bc_setting_params)

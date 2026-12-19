@@ -72,18 +72,43 @@ Neumann:
 
 ## `Neumann pressure`
 
-Applies a scalar follower pressure normal to a side set. There is no
-`component` — the direction is the surface normal.
+Applies a scalar pressure normal to a side set. There is no `component` — the
+direction is the surface normal.
 
-| Key | Required | Meaning |
-|---|---|---|
-| `side set` | yes | surface the pressure acts on |
-| `function` | yes | scalar pressure (positive acts along the outward normal) |
+| Key | Required | Default | Meaning |
+|---|---|---|---|
+| `side set` | yes | | surface the pressure acts on |
+| `function` | yes | | scalar pressure (positive acts along the outward normal); `x`, `y`, `z` are reference coordinates |
+| `follower` | no | `false` | `false`: the pressure acts along the normal of the reference surface, on the reference area. `true`: it acts along the normal of the current surface, on the current area |
 
 ```yaml
 Neumann pressure:
   - side set: interior_ss_bottom
     function: "-937.5e3 * 1500 * (0.5 - 0.5 * cos(pi * t / 1500.0))"
+```
+
+With `follower: true` the nodal forces are recomputed at every evaluation of
+the model, so that they rotate and grow with the surface. On a side set of
+membrane elements, positive pressure acts along the normal given by the node
+order for the first side of the element, and against it for the second.
+
+- **Materials.** Finite deformation materials are required. `linear elastic`
+  does not distinguish the current surface from the reference surface.
+- **Tangent.** The derivative of the forces with respect to the displacement
+  is added to the stiffness. It is symmetric when the pressure is uniform and
+  the edge of the surface is held, or the surface has no edge. With
+  `linear solver: direct` it is used in full, and the solver uses LU when the
+  matrix is not symmetric. With `linear solver: cg` its symmetric part is
+  used, and the Newton iteration then converges linearly if the derivative is
+  not symmetric.
+- **HHT-α.** The forces are evaluated at the same blended displacement as the
+  internal force.
+
+```yaml
+Neumann pressure:
+  - side set: face
+    function: "200.0*t"
+    follower: true
 ```
 
 ## `Robin`

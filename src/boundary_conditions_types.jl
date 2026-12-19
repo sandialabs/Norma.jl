@@ -156,6 +156,15 @@ mutable struct SolidMechanicsNeumannPressureBoundaryCondition <: SolidMechanicsR
     num_nodes_per_side::Vector{Int64}
     side_set_node_indices::Vector{Int64}
     pressure_fun::Function
+    # Whether the pressure acts on the current surface (follower_pressure.jl)
+    # or on the reference surface.
+    follower::Bool
+    # For a follower pressure: the nodal forces that the boundary force of the
+    # model contains, per entry of the node list, and the positions in the
+    # stiffness of the facet matrices, valid for the row indices `entry_rowval`.
+    applied_force::Matrix{Float64}
+    entries::Vector{Int64}
+    entry_rowval::Vector{Int64}
 end
 
 mutable struct SolidMechanicsContactSchwarzBoundaryCondition <: SolidMechanicsSchwarzBoundaryCondition

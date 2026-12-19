@@ -110,6 +110,7 @@ Every major component splits into:
 | `conjugate_gradient.jl` | preconditioned conjugate gradient on a reused workspace (`preconditioner: none`, `jacobi`, `cholesky`), passes in fixed chunks pinned to threads |
 | `time_integrator_types.jl` / `time_integrator.jl` | Implicit (Newmark) and explicit time stepping schemes |
 | `ics_bcs_types.jl` / `ics_bcs.jl` | Initial and boundary conditions |
+| `follower_pressure.jl` | `Neumann pressure` with `follower: true`: forces on the current surface, updated at the end of every `evaluate(model, ...)`, and their derivative in `model.stiffness` |
 | `interpolation_types.jl` / `interpolation.jl` | FEM shape functions and quadrature |
 | `io.jl` | Exodus mesh I/O, CSV output for ROM snapshots, mesh smoothing |
 | `minitensor.jl` | Tensor algebra utilities (used in constitutive models and tests) |

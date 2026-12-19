@@ -1323,6 +1323,7 @@ function evaluate(model::SolidMechanics, integrator::TimeIntegrator, solver::Sol
         model.mass = reduce_element_matrix!(model.mass, pattern, pattern.mass, num_dofs)
     end
     model.body_force = body_force
+    apply_follower_pressure!(model, solver, flags.compute_stiffness)
     return nothing
 end
 

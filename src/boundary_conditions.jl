@@ -172,8 +172,20 @@ function SolidMechanicsNeumannPressureBoundaryCondition(input_mesh::ExodusDataba
     # Compile them into functions
     pressure_fun = eval(build_function(pressure_num, [t, x, y, z]; expression=Val(false)))
 
+    follower = get(bc_params, "follower", false)
+    follower isa Bool ||
+        norma_abortf("Neumann pressure on side set %s: `follower` must be `true` or `false`.", side_set_name)
+
     return SolidMechanicsNeumannPressureBoundaryCondition(
-        side_set_name, side_set_id, num_nodes_per_side, side_set_node_indices, pressure_fun
+        side_set_name,
+        side_set_id,
+        num_nodes_per_side,
+        side_set_node_indices,
+        pressure_fun,
+        follower,
+        zeros(3, follower ? length(side_set_node_indices) : 0),
+        Int64[],
+        Int64[],
     )
 end
 
@@ -729,6 +741,11 @@ function apply_bc(model::SolidMechanics, bc::SolidMechanicsNeumannRobinBoundaryC
 end
 
 function apply_bc(model::SolidMechanics, bc::SolidMechanicsNeumannPressureBoundaryCondition)
+    if bc.follower
+        # apply_bcs has set the boundary force to zero.
+        fill!(bc.applied_force, 0.0)
+        return update_follower_force!(model, bc)
+    end
     side_weights = get(TRACTION_WEIGHT_CACHE, bc, nothing)
     ss_node_index = 1
     for (side_index, side) in enumerate(bc.num_nodes_per_side)

@@ -549,6 +549,9 @@ symmetric_tangent(::CrystalPlasticity) = false
 function symmetric_tangent(model::SolidMechanics)
     flags = map(symmetric_tangent, model.materials)
     any(flag -> flag === false, flags) && return false
+    # The derivative of a follower pressure is symmetric or not depending on
+    # the edge of its surface, so the matrix is probed.
+    has_follower_pressure(model) && return nothing
     all(flag -> flag === true, flags) && return true
     return nothing
 end

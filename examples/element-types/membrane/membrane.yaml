@@ -1,5 +1,5 @@
 # Square membrane of edge 1 m stretched by 5 % in both directions, then
-# loaded by a pressure that increases from 0 to 200 Pa.
+# loaded by a follower pressure that increases from 0 to 200 Pa.
 type: single
 input mesh file: membrane.g
 output mesh file: membrane.e
@@ -46,6 +46,7 @@ boundary conditions:
   Neumann pressure:
     - side set: face
       function: "200.0*t"
+      follower: true
 solver:
   type: Hessian minimizer
   step: full Newton
