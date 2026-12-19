@@ -45,6 +45,7 @@ include("recovery.jl")
 include("boundary_conditions.jl")
 include("follower_pressure.jl")       # needs solver_types.jl, boundary_conditions.jl
 include("schwarz.jl")
+include("section_coupling.jl")       # beam-solid coupling; needs schwarz.jl, beam_elements.jl
 include("overlap_energy.jl")
 include("field_transfer.jl")
 include("opinf/opinf_ics_bcs.jl")

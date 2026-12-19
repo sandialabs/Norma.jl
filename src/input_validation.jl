@@ -392,6 +392,7 @@ const BC_ENTRY_KEYS = Dict(
         "matching at",
         "interface solve",
     ]),
+    "Schwarz section" => Set(["source", "node set", "side set", "source node set", "source side set"]),
     "Schwarz RR nonoverlap" =>
         Set(["source", "side set", "source side set", "source block", "search tolerance", "robin parameter"]),
     "OpInf Schwarz overlap" => Set([

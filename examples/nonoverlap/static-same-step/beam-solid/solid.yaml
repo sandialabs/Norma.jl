@@ -1,0 +1,38 @@
+type: single
+input mesh file: solid.g
+output mesh file: solid.e
+model:
+  type: solid mechanics
+  material:
+    blocks:
+      solid: elastic
+    elastic:
+      model: Saint-Venant Kirchhoff
+      elastic modulus: 1.0e+07
+      Poisson's ratio: 0.3
+      density: 1.0
+time integrator:
+  type: quasi static
+boundary conditions:
+  Dirichlet:
+    - node set: root
+      component: x
+      function: "0.0"
+    - node set: root
+      component: y
+      function: "0.0"
+    - node set: root
+      component: z
+      function: "0.0"
+  Schwarz section:
+    - side set: section
+      source: beam
+      source node set: section
+solver:
+  type: Hessian minimizer
+  step: full Newton
+  linear solver: direct
+  minimum iterations: 1
+  maximum iterations: 16
+  relative tolerance: 1.0e-10
+  absolute tolerance: 1.0e-05

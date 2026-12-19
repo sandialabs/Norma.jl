@@ -388,3 +388,44 @@ mutable struct SolidMechanicsRobinNonOverlapSchwarzBoundaryCondition <:
 end
 
 include("opinf/opinf_ics_bcs_types.jl")
+
+# The two sides of the coupling of a beam to a solid (section_coupling.jl).
+# The beam side: one node and its rotational column; the iterate of its motion
+# and the iteration it belongs to; and the force and the moment on the node at
+# the end of the last pass.
+mutable struct SolidMechanicsBeamSectionSchwarzBoundaryCondition <: SolidMechanicsSchwarzBoundaryCondition
+    name::String
+    side_set_id::Int64  # of the node set; the name is that of the relaxation key
+    global_from_local_map::Vector{Int64}
+    column::Int64
+    coupled_bc_name::String
+    coupled_bc_index::Int64
+    iterate::Vector{Float64}
+    iteration::Int64
+    force::SVector{3,Float64}
+    moment::SVector{3,Float64}
+    parent::Simulation
+    self_handle::DomainHandle
+    coupled_handle::DomainHandle
+end
+
+# The solid side: the nodes of the section and their reference positions, the
+# weights of the mean, the reference positions relative to the mean multiplied
+# by the mass matrix of the section, the mean, the radius of gyration, and the
+# displacements of the subdomain at the end of the last pass.
+mutable struct SolidMechanicsSolidSectionSchwarzBoundaryCondition <: SolidMechanicsSchwarzBoundaryCondition
+    name::String
+    side_set_id::Int64
+    global_from_local_map::Vector{Int64}
+    positions::Vector{SVector{3,Float64}}
+    weights::Vector{Float64}
+    weighted_offsets::Vector{SVector{3,Float64}}
+    center::SVector{3,Float64}
+    radius::Float64
+    displacement::Matrix{Float64}
+    coupled_bc_name::String
+    coupled_bc_index::Int64
+    parent::Simulation
+    self_handle::DomainHandle
+    coupled_handle::DomainHandle
+end

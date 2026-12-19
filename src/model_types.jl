@@ -137,6 +137,9 @@ struct RotationalNodes
     inertia::Vector{SMatrix{3,3,Float64,9}}
     accumulated::Matrix{Float64}
     moment::Matrix{Float64}
+    # `R` and `accumulated` at the start of the stop of a Schwarz iteration.
+    stop_R::Vector{SMatrix{3,3,Float64,9}}
+    stop_accumulated::Matrix{Float64}
 end
 
 # Anisotropic target for energetic mesh smoothing: a metric tensor field

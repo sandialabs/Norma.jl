@@ -1,0 +1,38 @@
+type: single
+input mesh file: beam.g
+output mesh file: beam.e
+model:
+  type: solid mechanics
+  structural elements:
+    beam:
+      type: beam
+      area: 1.0
+      second moments of area: 0.08333333333333333
+      torsion constant: 0.1406
+  material:
+    blocks:
+      beam: elastic
+    elastic:
+      model: Saint-Venant Kirchhoff
+      elastic modulus: 1.0e+07
+      Poisson's ratio: 0.3
+      density: 1.0
+time integrator:
+  type: quasi static
+boundary conditions:
+  Schwarz section:
+    - node set: section
+      source: solid
+      source side set: section
+  Nodal load:
+    - node set: tip
+      component: z
+      function: "4000.0 * t"
+solver:
+  type: Hessian minimizer
+  step: full Newton
+  linear solver: direct
+  minimum iterations: 1
+  maximum iterations: 16
+  relative tolerance: 1.0e-10
+  absolute tolerance: 1.0e-05
