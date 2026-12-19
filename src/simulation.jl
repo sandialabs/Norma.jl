@@ -1185,6 +1185,13 @@ function create_controller(params::Parameters)
 end
 
 function create_bcs(sim::SingleDomainSimulation)
+    # Here rather than in the method for several subdomains, so that a
+    # subdomain introduced by a swap is checked too.
+    sim.parent !== nothing &&
+        sim.model isa SolidMechanics &&
+        has_structural_elements(sim.model) &&
+        norma_abortf("Subdomain %s: the coupling of structural elements is not implemented.", sim.name)
+    check_beam_options(sim)
     boundary_conditions = _create_bcs(sim)
     return sim.model.boundary_conditions = boundary_conditions
 end
@@ -1386,6 +1393,7 @@ function initialize(sim::SingleDomainSimulation)
     apply_bcs(sim)
     log_dof_counts(sim.model)
     initialize(sim.integrator, sim.solver, sim.model)
+    commit_rotations!(sim.model)
     save_curr_state(sim)
     return nothing
 end
@@ -1919,6 +1927,7 @@ end
 function commit_state(sim::SingleDomainSimulation)
     if sim.model isa SolidMechanics
         sim.model.state_old = copy_state(sim.model, sim.model.state)
+        commit_rotations!(sim.model)
     end
     return nothing
 end

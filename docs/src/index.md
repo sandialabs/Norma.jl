@@ -87,8 +87,8 @@ Capabilities currently implemented:
 
 **Element library**
 
-- 1D: BAR2
-- 2D: TRI3, TRI6, QUAD4
+- 1D: BAR2, BAR3
+- 2D: TRI3, TRI6, QUAD4, QUAD9
 - 3D: TETRA4, TETRA10 (standard or LCM's composite tet 10), HEX8
 - Gauss, Dunavant, and Keast quadrature rules
 

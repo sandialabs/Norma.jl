@@ -3450,7 +3450,13 @@ function _create_bcs(subsim::SingleDomainSimulation)
                 if haskey(bc_setting_params, "side set")
                     boundary_condition = SolidMechanicsSideSetDirichletBoundaryCondition(input_mesh, bc_setting_params)
                 elseif haskey(bc_setting_params, "node set")
-                    boundary_condition = SolidMechanicsDirichletBoundaryCondition(input_mesh, bc_setting_params)
+                    dirichlet_params, rotational = split_rotation_component(bc_setting_params)
+                    boundary_condition = SolidMechanicsDirichletBoundaryCondition(input_mesh, dirichlet_params)
+                    if rotational
+                        boundary_condition.node_set_node_indices = rotation_columns(
+                            subsim.model, boundary_condition.node_set_node_indices, boundary_condition.name
+                        )
+                    end
                 else
                     norma_abort(
                         "A Dirichlet boundary condition requires either a \"node set\" or a \"side set\" entry."
@@ -3463,8 +3469,14 @@ function _create_bcs(subsim::SingleDomainSimulation)
             elseif bc_type == "Neumann"
                 boundary_condition = SolidMechanicsNeumannBoundaryCondition(input_mesh, bc_setting_params)
                 push!(boundary_conditions, boundary_condition)
+            elseif bc_type == "Nodal load"
+                boundary_condition = SolidMechanicsNodalLoadBoundaryCondition(
+                    subsim.model, input_mesh, bc_setting_params
+                )
+                push!(boundary_conditions, boundary_condition)
             elseif bc_type == "Neumann pressure"
                 boundary_condition = SolidMechanicsNeumannPressureBoundaryCondition(input_mesh, bc_setting_params)
+                boundary_condition.follower && check_follower_pressure(subsim.model, boundary_condition.name)
                 push!(boundary_conditions, boundary_condition)
             elseif bc_type == "Surface"
                 boundary_condition = SolidMechanicsSurfaceBoundaryCondition(input_mesh, bc_setting_params)
@@ -3512,6 +3524,7 @@ end
 
 function apply_bcs(model::SolidMechanics)
     model.boundary_force .= 0.0
+    model.rotations.moment .= 0.0
     model.free_dofs .= true
     for boundary_condition in model.boundary_conditions
         apply_bc(model, boundary_condition)
@@ -3558,10 +3571,15 @@ function apply_ics(params::Parameters, model::SolidMechanics, integrator::TimeIn
         for ic in ic_type_params
             node_set_name = ic["node set"]
             expression = ic["function"]
-            component = ic["component"]
-            offset = component_offset_from_string(component)
+            ic_component, rotational = split_rotation_component(ic)
+            offset = component_offset_from_string(ic_component["component"])
             node_set_id = node_set_id_from_name(node_set_name, input_mesh)
             node_set_node_indices = Exodus.read_node_set_nodes(input_mesh, node_set_id)
+            if rotational
+                ic_type == "velocity" ||
+                    norma_abort("An initial rotation is not implemented; only an angular velocity is.")
+                node_set_node_indices = Int32.(rotation_columns(model, node_set_node_indices, node_set_name))
+            end
             # expression is an arbitrary function of t, x, y, z in the input file
             # Compile to a Float64-valued callable once, then evaluate per node.
             if ic_type == "displacement"

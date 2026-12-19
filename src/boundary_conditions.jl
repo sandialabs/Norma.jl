@@ -172,8 +172,20 @@ function SolidMechanicsNeumannPressureBoundaryCondition(input_mesh::ExodusDataba
     # Compile them into functions
     pressure_fun = eval(build_function(pressure_num, [t, x, y, z]; expression=Val(false)))
 
+    follower = get(bc_params, "follower", false)
+    follower isa Bool ||
+        norma_abortf("Neumann pressure on side set %s: `follower` must be `true` or `false`.", side_set_name)
+
     return SolidMechanicsNeumannPressureBoundaryCondition(
-        side_set_name, side_set_id, num_nodes_per_side, side_set_node_indices, pressure_fun
+        side_set_name,
+        side_set_id,
+        num_nodes_per_side,
+        side_set_node_indices,
+        pressure_fun,
+        follower,
+        zeros(3, follower ? length(side_set_node_indices) : 0),
+        Int64[],
+        Int64[],
     )
 end
 
@@ -703,7 +715,35 @@ function apply_dirichlet_values!(model::SolidMechanics, node_indices::Vector{Int
 end
 
 function apply_bc(model::SolidMechanics, bc::SolidMechanicsDirichletBoundaryCondition)
-    return apply_dirichlet_values!(model, bc.node_set_node_indices, bc)
+    apply_dirichlet_values!(model, bc.node_set_node_indices, bc)
+    has_rotations(model) && subtract_accumulated_rotation!(model, bc.node_set_node_indices, bc.offset)
+    return nothing
+end
+
+function SolidMechanicsNodalLoadBoundaryCondition(model::Model, input_mesh::ExodusDatabase, bc_params::Parameters)
+    name = bc_params["node set"]
+    component_params, moment = split_rotation_component(bc_params)
+    offset = component_offset_from_string(component_params["component"])
+    node_set_id = node_set_id_from_name(name, input_mesh)
+    nodes = Int64.(Exodus.read_node_set_nodes(input_mesh, node_set_id))
+    moment && rotation_columns(model, nodes, name)
+    load = eval(Meta.parse(bc_params["function"]))
+    load_fun = eval(build_function(load, [t, x, y, z]; expression=Val(false)))
+    return SolidMechanicsNodalLoadBoundaryCondition(name, offset, node_set_id, nodes, moment, load_fun)
+end
+
+function apply_bc(model::SolidMechanics, bc::SolidMechanicsNodalLoadBoundaryCondition)
+    for node in bc.node_indices
+        X = view(model.reference, :, node)
+        load = Float64(bc.load_fun((model.time, X[1], X[2], X[3])))
+        if bc.moment
+            k = model.rotations.column[node] - length(model.rotations.column)
+            model.rotations.moment[bc.offset, k] += load
+        else
+            model.boundary_force[3 * (node - 1) + bc.offset] += load
+        end
+    end
+    return nothing
 end
 
 function apply_bc(model::SolidMechanics, bc::SolidMechanicsSideSetDirichletBoundaryCondition)
@@ -729,6 +769,11 @@ function apply_bc(model::SolidMechanics, bc::SolidMechanicsNeumannRobinBoundaryC
 end
 
 function apply_bc(model::SolidMechanics, bc::SolidMechanicsNeumannPressureBoundaryCondition)
+    if bc.follower
+        # apply_bcs has set the boundary force to zero.
+        fill!(bc.applied_force, 0.0)
+        return update_follower_force!(model, bc)
+    end
     side_weights = get(TRACTION_WEIGHT_CACHE, bc, nothing)
     ss_node_index = 1
     for (side_index, side) in enumerate(bc.num_nodes_per_side)
@@ -1121,6 +1166,8 @@ function SolidMechanicsPeriodicBoundaryCondition(
     if sim.parent !== nothing
         norma_abort("Periodic boundary conditions apply to single-domain simulations only.")
     end
+    has_structural_elements(sim.model) &&
+        norma_abort("Periodic boundary conditions are not implemented for models with structural elements.")
     integrator_params = get(sim.params, "time integrator", Parameters())
     integrator_type = get(integrator_params, "type", "")
     solver_type = get(get(sim.params, "solver", Parameters()), "type", "")

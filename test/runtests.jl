@@ -202,6 +202,9 @@ const indexed_test_files = [
     (161, "schwarz-nonoverlap-static-aitken-global.jl"),
     (162, "adaptivity-relaxation.jl"),
     (163, "transfer-operators-curved.jl"),
+    (164, "structural-membrane-cable.jl"),
+    (165, "follower-pressure.jl"),
+    (166, "structural-beam.jl"),
 ]
 
 # Neural-network OpInf tests. These load the optional PyCall dependency to reach

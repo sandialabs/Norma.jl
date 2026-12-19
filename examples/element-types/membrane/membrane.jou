@@ -1,0 +1,17 @@
+reset
+create surface rectangle width 1 height 1 zplane
+surface 1 interval 16
+surface 1 scheme map
+mesh surface 1
+block 1 surface 1
+block 1 element type shell4
+block 1 name "sheet"
+nodeset 1 curve all
+nodeset 1 name "edge"
+nodeset 2 surface 1
+nodeset 2 name "all"
+sideset 1 surface 1
+sideset 1 name "face"
+set exodus netcdf4 off
+set large exodus file on
+export mesh "membrane.g" overwrite

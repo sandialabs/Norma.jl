@@ -51,6 +51,7 @@ quadrilateral_area(p, q, r, s) = 0.5 * norm(cross(r - p, s - q))
 # of opposite faces, which is the distance between the faces of a
 # parallelepiped.
 function element_altitude(element_type::ElementType, X::SMatrix{3,NN,T}, volume::T) where {NN,T}
+    is_structural(element_type) && return structural_altitude(element_type, X, volume)
     if element_type == HEX8
         x = ntuple(a -> X[:, a], Val(8))
         pairs = (
@@ -127,8 +128,9 @@ function element_omega_squared(
 end
 
 # Undistorted reference element of each type, with unit altitude scale: the
-# unit cube and the regular tetrahedron of unit edge (TETRA10 and the
-# composite TETRA10 with midside nodes at the edge midpoints, in Exodus order).
+# unit cube, square and segment, the equilateral triangle, and the regular
+# tetrahedron of unit edge (TETRA10 and the composite TETRA10 with midside
+# nodes at the edge midpoints, in Exodus order).
 function reference_element_coordinates(element_type::ElementType)
     if element_type == HEX8
         return Float64[
@@ -137,6 +139,12 @@ function reference_element_coordinates(element_type::ElementType)
             0 0 0 0 1 1 1 1
         ]
     end
+    element_type == BAR2 && return Float64[0 1; 0 0; 0 0]
+    element_type == BAR3 && return [0.0 1.0 0.5; 0.0 0.0 0.0; 0.0 0.0 0.0]
+    element_type == TRI3 && return [0.0 1.0 0.5; 0.0 0.0 sqrt(3)/2; 0.0 0.0 0.0]
+    element_type == TRI6 && return [0.0 1.0 0.5 0.5 0.75 0.25; 0.0 0.0 sqrt(3)/2 0.0 sqrt(3)/4 sqrt(3)/4; 0 0 0 0 0 0]
+    element_type == QUAD4 && return Float64[0 1 1 0; 0 0 1 1; 0 0 0 0]
+    element_type == QUAD9 && return [0 1 1 0 0.5 1 0.5 0 0.5; 0 0 1 1 0 0.5 1 0.5 0.5; 0 0 0 0 0 0 0 0 0]
     v = ([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.5, sqrt(3) / 2, 0.0], [0.5, sqrt(3) / 6, sqrt(2 / 3)])
     element_type == TETRA4 && return reduce(hcat, v)
     if element_type in (TETRA10, COMPOSITE_TETRA10)
@@ -150,7 +158,7 @@ end
 
 # Critical step of the reference element of a block divided by its altitude.
 function reference_step_per_altitude(
-    model::SolidMechanics, block_index::Int, block::ElementBlockData, N::SMatrix{NN,NP,T}, dN::SArray{Tuple{3,NN,NP},T}
+    model::SolidMechanics, block_index::Int, block::ElementBlockData, N::SMatrix{NN,NP,T}, dN::SArray
 ) where {NN,NP,T}
     material = model.materials[block_index]
     X = SMatrix{3,NN,T}(reference_element_coordinates(block.element_type))
@@ -186,11 +194,7 @@ end
 # arguments: read inside the loop they would make every element a dynamic
 # call (205 MB allocated and 27 ms per call on 110 592 hexahedra before).
 function minimum_block_altitude(
-    model::SolidMechanics,
-    block::ElementBlockData,
-    ::SMatrix{NN,NP,T},
-    dN::SArray{Tuple{3,NN,NP},T},
-    weights::AbstractVector{T},
+    model::SolidMechanics, block::ElementBlockData, ::SMatrix{NN,NP,T}, dN::SArray, weights::AbstractVector{T}
 ) where {NN,NP,T}
     element_type = block.element_type
     valN = Val(NN)
@@ -204,11 +208,11 @@ function altitude_chunk_minimum(
     model::SolidMechanics,
     block::ElementBlockData,
     ::Val{NN},
-    dN::SArray{Tuple{3,NN,NP},T},
+    dN::SArray,
     weights::AbstractVector{T},
     element_type::ElementType,
     elements::UnitRange{Int64},
-) where {NN,NP,T}
+) where {NN,T}
     h_min = Inf
     for element in elements
         _, x = element_coordinates(model, block, element, Val(NN))
@@ -223,7 +227,7 @@ function minimum_block_eigenvalue_step(
     block_index::Int,
     block::ElementBlockData,
     N::SMatrix{NN,NP,T},
-    dN::SArray{Tuple{3,NN,NP},T},
+    dN::SArray,
     weights::AbstractVector{T},
     mass_N::SMatrix,
     mass_dN::SArray,
@@ -265,7 +269,9 @@ end
 function critical_time_step(integrator::CentralDifference, model::SolidMechanics)
     critical = Inf
     for (block_index, block) in enumerate(model.blocks)
-        if integrator.stable_method === :eigenvalue
+        if is_beam(block)
+            block_step = beam_critical_step(block.beam)
+        elseif integrator.stable_method === :eigenvalue
             block_step = minimum_block_eigenvalue_step(
                 model,
                 block_index,

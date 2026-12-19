@@ -31,7 +31,9 @@ Entries of one type keep their order in the list. A node that belongs to more
 than one condition, such as an interface edge node that also lies on a
 symmetry or clamped face, therefore ends up with its prescribed value.
 
-The `component` value is always one of `x`, `y`, or `z`. The `function` value is
+The `component` value is one of `x`, `y`, or `z`. On node sets of
+[beams](model.md), `Dirichlet` and `Nodal load` also accept `rotation x`,
+`rotation y`, and `rotation z`. The `function` value is
 a [function expression](functions.md) in `t, x, y, z`. Geometry is selected by a
 `node set` or `side set` name from the Exodus mesh, as noted per type.
 
@@ -53,6 +55,12 @@ Dirichlet:
     function: "0.01 * t"
 ```
 
+On the nodes of beams, `rotation x`, `rotation y` and `rotation z` prescribe
+the rotation. The value is the angle about the coordinate axis when the other
+two components of the node are held at zero. Prescribing a nonzero angle about
+more than one axis is not supported: the components are then imposed as
+increments in the frame of the rotating node.
+
 ## `Neumann`
 
 Applies a traction component over a side set.
@@ -70,20 +78,63 @@ Neumann:
     function: "1.0e+09 * t"
 ```
 
-## `Neumann pressure`
+## `Nodal load`
 
-Applies a scalar follower pressure normal to a side set. There is no
-`component` — the direction is the surface normal.
+Applies a force or a moment to every node of a node set. Its direction is
+fixed in space.
 
 | Key | Required | Meaning |
 |---|---|---|
-| `side set` | yes | surface the pressure acts on |
-| `function` | yes | scalar pressure (positive acts along the outward normal) |
+| `node set` | yes | nodes the load acts on |
+| `component` | yes | `x`, `y`, or `z` for a force; `rotation x`, `rotation y`, or `rotation z` for a moment about that axis, on the nodes of beams |
+| `function` | yes | load on each node; `x`, `y`, `z` are reference coordinates |
+
+```yaml
+Nodal load:
+  - node set: tip
+    component: z
+    function: "600.0 * t"
+```
+
+## `Neumann pressure`
+
+Applies a scalar pressure normal to a side set. There is no `component` — the
+direction is the surface normal.
+
+| Key | Required | Default | Meaning |
+|---|---|---|---|
+| `side set` | yes | | surface the pressure acts on |
+| `function` | yes | | scalar pressure (positive acts along the outward normal); `x`, `y`, `z` are reference coordinates |
+| `follower` | no | `false` | `false`: the pressure acts along the normal of the reference surface, on the reference area. `true`: it acts along the normal of the current surface, on the current area |
 
 ```yaml
 Neumann pressure:
   - side set: interior_ss_bottom
     function: "-937.5e3 * 1500 * (0.5 - 0.5 * cos(pi * t / 1500.0))"
+```
+
+With `follower: true` the nodal forces are recomputed at every evaluation of
+the model, so that they rotate and grow with the surface. On a side set of
+membrane elements, positive pressure acts along the normal given by the node
+order for the first side of the element, and against it for the second.
+
+- **Materials.** Finite deformation materials are required. `linear elastic`
+  does not distinguish the current surface from the reference surface.
+- **Tangent.** The derivative of the forces with respect to the displacement
+  is added to the stiffness. It is symmetric when the pressure is uniform and
+  the edge of the surface is held, or the surface has no edge. With
+  `linear solver: direct` it is used in full, and the solver uses LU when the
+  matrix is not symmetric. With `linear solver: cg` its symmetric part is
+  used, and the Newton iteration then converges linearly if the derivative is
+  not symmetric.
+- **HHT-α.** The forces are evaluated at the same blended displacement as the
+  internal force.
+
+```yaml
+Neumann pressure:
+  - side set: face
+    function: "200.0*t"
+    follower: true
 ```
 
 ## `Robin`

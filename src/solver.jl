@@ -547,8 +547,14 @@ symmetric_tangent(::J2Plasticity) = true
 symmetric_tangent(::CrystalPlasticity) = false
 
 function symmetric_tangent(model::SolidMechanics)
+    # The moments of a beam are conjugate to a rotation of the current frame
+    # and the unknown is the rotation vector of the step.
+    has_rotations(model) && return false
     flags = map(symmetric_tangent, model.materials)
     any(flag -> flag === false, flags) && return false
+    # The derivative of a follower pressure is symmetric or not depending on
+    # the edge of its surface, so the matrix is probed.
+    has_follower_pressure(model) && return nothing
     all(flag -> flag === true, flags) && return true
     return nothing
 end

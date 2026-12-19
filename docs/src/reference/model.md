@@ -179,6 +179,161 @@ does, and in one place from LCM:
 | Stress with 5 or 14 points | The projected stress P̄ (2016, eqs. 37–40, for 4 and 5 points) | The stress of F̄ at each point. The nodal forces are the same, and with 4 points so is the stress | As Norma |
 | Mass on curved elements | Exact on the sub-tetrahedra (2021, eq. 50) | As the 2021 paper | The straight-sided matrix scaled by the element volume, a few percent off on a curved element |
 
+## Structural elements
+
+| Key | Required | Default | Meaning |
+|---|---|---|---|
+| `structural elements` | for blocks of surface or line elements | none | map of element-block name → `type` and section |
+
+Each entry has these keys:
+
+| Key | Required | Meaning |
+|---|---|---|
+| `type` | yes | `membrane`, `cable` or `beam` |
+| `thickness` | for a membrane | reference thickness, positive |
+| `area` | for a cable or a beam | reference cross-sectional area, positive |
+| `second moments of area` | for a beam | about section axes 1 and 2; one number if they are equal |
+| `torsion constant` | for a beam | the torsional stiffness is the shear modulus times this number |
+| `shear correction factors` | no | for shear along axes 1 and 2; default 5/6 |
+| `orientation` | for a beam whose section differs between its axes | direction of section axis 1; its component along the beam is removed |
+
+```yaml
+model:
+  type: solid mechanics
+  structural elements:
+    sheet:
+      type: membrane
+      thickness: 1.0e-03
+    rope:
+      type: cable
+      area: 1.0e-04
+  material:
+    blocks:
+      sheet: rubber
+      rope: rubber
+    rubber:
+      model: neohookean
+      elastic modulus: 1.0e+06
+      Poisson's ratio: 0.3
+      density: 1000.0
+```
+
+A membrane is a surface and a cable is a curve in three dimensions. Their
+kinematics are exact for displacements and rotations of any magnitude, and
+their only unknowns are the three displacements of each node. Solid, membrane
+and cable blocks of one mesh may share nodes. The rest of this section
+describes these two elements, and [Beams](#Beams) the third.
+
+| Element | `type` | Exodus names | Default integration points |
+|---|---|---|---|
+| BAR2 | `cable` | BAR2, BEAM2, TRUSS2, BAR, BEAM, TRUSS | 2 |
+| BAR3 | `cable` | BAR3, BEAM3, TRUSS3 | 3 |
+| TRI3 | `membrane` | TRI3, SHELL3, TRISHELL3, TRI, TRISHELL | 3 |
+| TRI6 | `membrane` | TRI6, SHELL6, TRISHELL6 | 7 |
+| QUAD4 | `membrane` | QUAD4, SHELL4, QUAD, SHELL | 4 |
+| QUAD9 | `membrane` | QUAD9, SHELL9 | 9 |
+
+- **Material.** The three-dimensional material is used with the stress equal
+  to zero in the directions normal to the surface or the curve. A Newton
+  iteration at each integration point determines the normal stretch, and the
+  tangent is condensed accordingly. A finite deformation material is
+  required, which excludes `linear elastic`. A cable also requires an
+  isotropic material.
+- **Saint-Venant Kirchhoff material.** The condition of zero normal stress
+  has no solution of positive thickness when the sum of the in-plane
+  Green-Lagrange strains of a membrane exceeds (1 − ν)/(2ν), with ν Poisson's
+  ratio. For a cable the limit of the axial strain is 1/(2ν). Beyond the
+  limit the evaluation fails, as it does for an inverted solid element.
+- **Stiffness.** Neither element has stiffness in bending. Without tension
+  neither has stiffness against transverse displacements, and in compression
+  that stiffness is negative. A quasi-static analysis therefore needs an
+  initial condition or boundary conditions that put the elements in tension.
+- **Explicit dynamics.** Both estimates of the
+  [critical time step](time-integrators.md) are available. The altitude is
+  the length of a cable element, or the smallest altitude of a membrane
+  element in its surface.
+  For a quadratic element it is twice the smallest altitude of
+  the linear elements that its nodes form.
+- **Integration points.** With fewer points than the default the consistent
+  mass can be singular, and an implicit dynamic run then admits spurious
+  oscillations. One point for BAR2 is such a case.
+- **Lumped mass.** The lumped masses are the row sums of the consistent mass,
+  except for TRI6, whose row sums are zero at the corners. Its lumped masses
+  are proportional to the diagonal of the consistent mass and have the same
+  sum.
+- **Not implemented.** Nodal recovery, Schwarz coupling and periodic boundary
+  conditions are rejected for models with structural elements.
+
+## Beams
+
+A beam is a curve with a rigid cross section at every point, which translates
+and rotates with the curve and may shear relative to it (Simo 1985; Simo and
+Vu-Quoc 1986). Displacements and rotations may have any magnitude. The
+elements are BAR2 and BAR3, with one and two integration points by default,
+which avoids shear locking.
+
+```yaml
+model:
+  type: solid mechanics
+  structural elements:
+    mast:
+      type: beam
+      area: 1.0e-02
+      second moments of area: [2.0e-05, 5.0e-06]
+      torsion constant: 1.2e-05
+      orientation: [0.0, 1.0, 0.0]
+```
+
+- **Section axes.** Axis 3 is the tangent of the beam, axis 1 the part of
+  `orientation` normal to it, and axis 2 the cross product of axes 3 and 1.
+- **Material.** `Saint-Venant Kirchhoff` is required. The section forces and
+  moments are linear in the strain measures of the beam, with the moduli E and
+  G of the material: G A k₁ and G A k₂ for shear, E A for extension, E I₁ and
+  E I₂ for bending and G J for torsion, where k₁ and k₂ are the shear
+  correction factors, I₁ and I₂ the second moments and J the torsion constant.
+- **Rotations.** Each node of a beam has three rotational unknowns besides its
+  displacements. Conditions address them with the components `rotation x`,
+  `rotation y` and `rotation z` in [`Dirichlet`](boundary-conditions.md) and
+  [`Nodal load`](boundary-conditions.md) conditions, and in initial velocities.
+- **Solver.** Quasi-static and Newmark analyses require the `Hessian
+  minimizer` with `linear solver: direct`, since the tangent is not symmetric.
+  `HHT alpha` is rejected.
+- **Newmark.** The update of the rotations is that of Simo and Vu-Quoc (1988),
+  in the frame of the rotating node. Energy and angular momentum are not
+  conserved exactly; their errors are of second order in the time step.
+- **Central difference.** The lumped rotational inertia is the polar one,
+  ρ (I₁ + I₂) per length, about every axis. It is exact for torsion and twice
+  the exact one for bending of a section with I₁ = I₂. The critical time step
+  is computed from the largest frequency of the elements in the reference
+  configuration, whatever the value of `stable time step`. For a slender beam
+  the frequency of the shear deformation can determine it.
+- **Output.** The nodal variables `rotation_x`, `rotation_y` and `rotation_z`
+  are the rotation vector of the node, and in dynamics `angular_velocity_x`,
+  `angular_velocity_y` and `angular_velocity_z` its angular velocity. The
+  element variables `section_force_1_p` to `section_force_3_p` and
+  `section_moment_1_p` to `section_moment_3_p` are the components along the
+  section axes at integration point `p`. The stress variables contain the
+  mean over the section of the axial and shear stress, without the stress of
+  the moments.
+- **Not implemented.** Restart, and the features listed above for all
+  structural elements.
+
+## Body acceleration
+
+| Key | Required | Default | Meaning |
+|---|---|---|---|
+| `body acceleration` | no | `[0.0, 0.0, 0.0]` | acceleration of a uniform body force, such as gravity: the force per unit reference volume is the density times this vector |
+
+The body acceleration acts on solid and structural elements and is constant in
+time. In explicit dynamics the nodal forces are the lumped masses times this
+vector, so that a free body falls without deforming. The overlap matching coupling rejects it.
+
+```yaml
+model:
+  type: solid mechanics
+  body acceleration: [0.0, 0.0, -9.81]
+```
+
 ## Nodal recovery
 
 Optional. Enables L2-projection recovery of element quantities to the nodes for
