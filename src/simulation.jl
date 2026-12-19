@@ -498,7 +498,11 @@ end
 # and the Robin datum of the Robin-Robin condition (apply_bc_detail). The
 # classical overlapping condition (`Schwarz overlap`) is iterated without
 # relaxation.
-relaxes_datum(bc) = is_swappable_dn_schwarz(bc) || bc isa SolidMechanicsRobinNonOverlapSchwarzBoundaryCondition
+function relaxes_datum(bc)
+    return is_swappable_dn_schwarz(bc) ||
+           bc isa SolidMechanicsRobinNonOverlapSchwarzBoundaryCondition ||
+           bc isa SolidMechanicsBeamSectionSchwarzBoundaryCondition
+end
 
 # Relaxation is requested by `relaxation` or by a `relaxation parameter`
 # other than one. A simulation none of whose couplings is relaxed would ignore
@@ -518,7 +522,8 @@ function reject_unused_relaxation(sim::MultiDomainSimulation)
     return norma_abort(
         "`relaxation` or `relaxation parameter` is set, but no coupling of this simulation is relaxed: the " *
         "Schwarz iteration relaxes only the Dirichlet data of `Schwarz DN nonoverlap`, `Schwarz contact`, and " *
-        "`Schwarz overlap matching` and the Robin datum of `Schwarz RR nonoverlap`; `Schwarz overlap` is " *
+        "`Schwarz overlap matching`, the motion of the beam node of `Schwarz section`, and the Robin datum of " *
+        "`Schwarz RR nonoverlap`; `Schwarz overlap` is " *
         "iterated without relaxation. Remove the relaxation keys.",
     )
 end
@@ -540,6 +545,8 @@ function reject_unsupported_global_aitken(sim::MultiDomainSimulation)
         model = subsim.model
         hasproperty(model, :boundary_conditions) || continue
         for bc in model.boundary_conditions
+            bc isa SectionSchwarzBoundaryCondition &&
+                norma_abort("`aitken scope: global` is not supported with `Schwarz section`.")
             if bc isa SolidMechanicsOverlapMatchingSchwarzBoundaryCondition
                 norma_abort(
                     "`aitken scope: global` is not supported with `Schwarz overlap matching`: both sides of " *
@@ -1187,10 +1194,7 @@ end
 function create_bcs(sim::SingleDomainSimulation)
     # Here rather than in the method for several subdomains, so that a
     # subdomain introduced by a swap is checked too.
-    sim.parent !== nothing &&
-        sim.model isa SolidMechanics &&
-        has_structural_elements(sim.model) &&
-        norma_abortf("Subdomain %s: the coupling of structural elements is not implemented.", sim.name)
+    check_structural_coupling(sim)
     check_beam_options(sim)
     boundary_conditions = _create_bcs(sim)
     return sim.model.boundary_conditions = boundary_conditions
@@ -1417,6 +1421,7 @@ function initialize(sim::MultiDomainSimulation)
     for subsim in sim.subsims
         log_dof_counts(subsim.model)
         initialize(subsim.integrator, subsim.solver, subsim.model)
+        commit_rotations!(subsim.model)
         save_curr_state(subsim)
     end
     # Restart-only refinement: the pass above computes each subdomain's own
@@ -2006,6 +2011,7 @@ function save_stop_state(sim::MultiDomainSimulation)
         if subsim.model isa SolidMechanics
             subsim.model.stop_state_old = copy_state(subsim.model, subsim.model.state_old)
         end
+        save_stop_rotations!(subsim.model)
     end
 end
 
@@ -2023,6 +2029,7 @@ function restore_stop_state(sim::MultiDomainSimulation)
         if subsim.model isa SolidMechanics && !isempty(subsim.model.stop_state_old)
             subsim.model.state_old = copy_state(subsim.model, subsim.model.stop_state_old)
         end
+        restore_stop_rotations!(subsim.model)
         if subsim.model isa RomModel
             reconstruct_fom_fields!(subsim.integrator, subsim.solver, subsim.model)
         end
@@ -2044,7 +2051,7 @@ function save_schwarz_state(sim::MultiDomainSimulation)
         # Note: Integrator values are not rotated due to inclined support as the
         # schwarz variables are only used for Schwarz convergence which are compared
         # to simulation integrator values.
-        controller.schwarz_disp[i] = copy(subsim.integrator.displacement)
+        controller.schwarz_disp[i] = displacement_iterate(subsim)
         controller.schwarz_velo[i] = copy(subsim.integrator.velocity)
         controller.schwarz_acce[i] = copy(subsim.integrator.acceleration)
     end
@@ -2115,6 +2122,7 @@ function subcycle(sim::MultiDomainSimulation)
             end
         end
         record_window_end_reactions!(subsim)
+        record_section_state!(subsim)
     end
     return nothing
 end
@@ -2211,7 +2219,7 @@ function update_schwarz_convergence_criterion(sim::MultiDomainSimulation)
     for i in 1:num_domains
         Δt = controller.time_step
         u_prev = controller.schwarz_disp[i] + Δt * controller.schwarz_velo[i]
-        u_curr = subsims[i].integrator.displacement + Δt * subsims[i].integrator.velocity
+        u_curr = displacement_iterate(subsims[i]) + Δt * subsims[i].integrator.velocity
         # The relative error is taken against the solution itself, not against
         # the current positions X + u: dividing by the positions made the test
         # depend on the coordinate origin and looser than stated by the ratio of

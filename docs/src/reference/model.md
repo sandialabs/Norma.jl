@@ -261,7 +261,8 @@ describes these two elements, and [Beams](#Beams) the third.
   except for TRI6, whose row sums are zero at the corners. Its lumped masses
   are proportional to the diagonal of the consistent mass and have the same
   sum.
-- **Not implemented.** Nodal recovery, Schwarz coupling and periodic boundary
+- **Not implemented.** Nodal recovery, Schwarz coupling other than that of a
+  beam by [`Schwarz section`](multidomain.md) and periodic boundary
   conditions are rejected for models with structural elements.
 
 ## Beams
