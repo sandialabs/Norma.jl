@@ -134,6 +134,11 @@ function initialize_writing(sim::SingleDomainSimulation)
         append!(node_var_names, METRIC_TENSOR_NAMES)
         append!(node_var_names, TARGET_TENSOR_NAMES)
     end
+    if solid_model isa SolidMechanics && has_rotations(solid_model)
+        append!(node_var_names, ROTATION_NAMES)
+        is_dynamic(integrator) && append!(node_var_names, ANGULAR_VELOCITY_NAMES)
+        num_node_vars = length(node_var_names)
+    end
     Exodus.write_number_of_variables(output_mesh, NodalVariable, num_node_vars)
     Exodus.write_names(output_mesh, NodalVariable, node_var_names)
 
@@ -161,6 +166,14 @@ function initialize_writing(sim::SingleDomainSimulation)
     if smoothing_density
         num_element_vars += 1
     end
+    # The section forces and moments of beams, after the other variables.
+    beam_points = [
+        sim.model isa SolidMechanics && is_beam(sim.model.blocks[b]) ? block_num_points[b] : 0 for
+        b in eachindex(blocks)
+    ]
+    max_beam_points = maximum(beam_points; init=0)
+    first_beam_variable = num_element_vars + 1
+    num_element_vars += length(SECTION_RESULTANT_NAMES) * max_beam_points
     Exodus.write_number_of_variables(output_mesh, ElementVariable, num_element_vars)
 
     el_var_names = String[]
@@ -181,6 +194,9 @@ function initialize_writing(sim::SingleDomainSimulation)
     if smoothing_density
         push!(el_var_names, "energy_density")
     end
+    for point in 1:max_beam_points, name in SECTION_RESULTANT_NAMES
+        push!(el_var_names, name * "_" * string(point))
+    end
     Exodus.write_names(output_mesh, ElementVariable, el_var_names)
     # Declaring the element variables of every block at once spares the
     # Exodus library from defining each one on its first write, which rewrites
@@ -197,6 +213,9 @@ function initialize_writing(sim::SingleDomainSimulation)
         for point in (num_points + 1):max_num_int_points, k in 1:variables_per_point
             truth_table[(point - 1) * variables_per_point + k, block_index] = 0
         end
+    end
+    for (block_index, num_points) in enumerate(beam_points)
+        truth_table[(first_beam_variable + length(SECTION_RESULTANT_NAMES) * num_points):end, block_index] .= 0
     end
     error_code = Exodus.LibExodus.ex_put_truth_table(
         Exodus.get_file_id(output_mesh),
@@ -342,25 +361,26 @@ function write_stop_csv(sim::SingleDomainSimulation, model::SolidMechanics)
     integrator = sim.integrator
     index_string = "-" * string(stop; pad=4)
     prefix = sim.name * "-"
+    nodes = 1:num_mesh_nodes(model)  # without the rotational columns of beams
     if stop == 0
         refe_filename = prefix * "refe" * ".csv"
-        writedlm_nodal_array(refe_filename, model.reference)
+        writedlm_nodal_array(refe_filename, model.reference[:, nodes])
     end
     free_dofs_filename = prefix * "free-dofs" * index_string * ".csv"
-    writedlm(free_dofs_filename, model.free_dofs)
+    writedlm(free_dofs_filename, model.free_dofs[1:(3 * last(nodes))])
     curr_filename = prefix * "curr" * index_string * ".csv"
-    writedlm_nodal_array(curr_filename, model.reference .+ model.displacement)
+    writedlm_nodal_array(curr_filename, model.reference[:, nodes] .+ model.displacement[:, nodes])
     disp_filename = prefix * "disp" * index_string * ".csv"
-    writedlm_nodal_array(disp_filename, model.displacement)
+    writedlm_nodal_array(disp_filename, model.displacement[:, nodes])
     time_filename = prefix * "time" * index_string * ".csv"
     writedlm(time_filename, integrator.time, '\n')
     potential_filename = prefix * "potential" * index_string * ".csv"
     writedlm(potential_filename, integrator.stored_energy, '\n')
     if is_dynamic(integrator) == true
         velo_filename = prefix * "velo" * index_string * ".csv"
-        writedlm_nodal_array(velo_filename, model.velocity)
+        writedlm_nodal_array(velo_filename, model.velocity[:, nodes])
         acce_filename = prefix * "acce" * index_string * ".csv"
-        writedlm_nodal_array(acce_filename, model.acceleration)
+        writedlm_nodal_array(acce_filename, model.acceleration[:, nodes])
         kinetic_filename = prefix * "kinetic" * index_string * ".csv"
         writedlm(kinetic_filename, integrator.kinetic_energy, '\n')
         total_filename = prefix * "total-energy" * index_string * ".csv"
@@ -434,10 +454,11 @@ function write_stop_exodus(sim::SingleDomainSimulation, model::SolidMechanics)
     time_index = params["exodus_frame"]
     Exodus.write_time(output_mesh, time_index, time)
 
-    displacement = model.displacement
-    refe_x = model.reference[1, :] + model.displacement[1, :]
-    refe_y = model.reference[2, :] + model.displacement[2, :]
-    refe_z = model.reference[3, :] + model.displacement[3, :]
+    nodes = 1:num_mesh_nodes(model)  # without the rotational columns of beams
+    displacement = model.displacement[:, nodes]
+    refe_x = model.reference[1, nodes] + displacement[1, :]
+    refe_y = model.reference[2, nodes] + displacement[2, :]
+    refe_z = model.reference[3, nodes] + displacement[3, :]
     Exodus.write_values(output_mesh, NodalVariable, time_index, "refe_x", refe_x)
     Exodus.write_values(output_mesh, NodalVariable, time_index, "refe_y", refe_y)
     Exodus.write_values(output_mesh, NodalVariable, time_index, "refe_z", refe_z)
@@ -479,20 +500,28 @@ function write_stop_exodus(sim::SingleDomainSimulation, model::SolidMechanics)
         end
     end
     if is_dynamic(integrator) == true
-        velocity = model.velocity
+        velocity = model.velocity[:, nodes]
         velo_x = velocity[1, :]
         velo_y = velocity[2, :]
         velo_z = velocity[3, :]
         Exodus.write_values(output_mesh, NodalVariable, time_index, "velo_x", velo_x)
         Exodus.write_values(output_mesh, NodalVariable, time_index, "velo_y", velo_y)
         Exodus.write_values(output_mesh, NodalVariable, time_index, "velo_z", velo_z)
-        acceleration = model.acceleration
+        acceleration = model.acceleration[:, nodes]
         acce_x = acceleration[1, :]
         acce_y = acceleration[2, :]
         acce_z = acceleration[3, :]
         Exodus.write_values(output_mesh, NodalVariable, time_index, "acce_x", acce_x)
         Exodus.write_values(output_mesh, NodalVariable, time_index, "acce_y", acce_y)
         Exodus.write_values(output_mesh, NodalVariable, time_index, "acce_z", acce_z)
+    end
+    if has_rotations(model)
+        vectors, velocities = nodal_rotations(model)
+        for i in 1:3
+            Exodus.write_values(output_mesh, NodalVariable, time_index, ROTATION_NAMES[i], vectors[i, :])
+            is_dynamic(integrator) &&
+                Exodus.write_values(output_mesh, NodalVariable, time_index, ANGULAR_VELOCITY_NAMES[i], velocities[i, :])
+        end
     end
     if !(model.recovery_data isa NoRecovery)
         if model.recovery_data isa BothRecovery
@@ -658,6 +687,15 @@ function write_stop_exodus(sim::SingleDomainSimulation, model::SolidMechanics)
         Exodus.write_values(
             output_mesh, ElementVariable, time_index, Int64(block_id), "stored_energy", block_stored_energy
         )
+        beam = model.blocks[block_index].beam
+        if beam !== nothing
+            for point in 1:num_points, (k, name) in enumerate(SECTION_RESULTANT_NAMES)
+                values = [resultant[k] for resultant in view(beam.resultants, point, :)]
+                Exodus.write_values(
+                    output_mesh, ElementVariable, time_index, Int64(block_id), name * "_" * string(point), values
+                )
+            end
+        end
         if model isa SolidMechanics && model.mesh_smoothing == true
             Exodus.write_values(
                 output_mesh,

@@ -269,7 +269,9 @@ end
 function critical_time_step(integrator::CentralDifference, model::SolidMechanics)
     critical = Inf
     for (block_index, block) in enumerate(model.blocks)
-        if integrator.stable_method === :eigenvalue
+        if is_beam(block)
+            block_step = beam_critical_step(block.beam)
+        elseif integrator.stable_method === :eigenvalue
             block_step = minimum_block_eigenvalue_step(
                 model,
                 block_index,

@@ -65,6 +65,17 @@ mutable struct SolidMechanicsNeumannBoundaryCondition <: SolidMechanicsNeumannRo
     traction_fun::Function
 end
 
+# A force or, with `moment`, a moment on every node of a node set, along a
+# coordinate axis.
+struct SolidMechanicsNodalLoadBoundaryCondition <: SolidMechanicsRegularBoundaryCondition
+    name::String
+    offset::Int64
+    node_set_id::Int64
+    node_indices::Vector{Int64}
+    moment::Bool
+    load_fun::Function
+end
+
 # Analytic level-set surface constraint for energetic mesh smoothing.  The nodes
 # of a side set are held to a smooth boundary surface g(x) = 0 while sliding
 # freely within it — an inclined roller.  The exact gradient ∇g is obtained

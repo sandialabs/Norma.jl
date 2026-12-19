@@ -37,6 +37,7 @@ include("kroms/krom_model.jl")
 include("metric.jl")                   # metric targets of mesh smoothing; needs model_types.jl
 include("model.jl")
 include("structural_elements.jl")    # membranes, cables, body force; needs model.jl, constitutive.jl
+include("beam_elements.jl")         # beams; needs structural_elements.jl, minitensor.jl
 include("stable_time_step.jl")       # critical step of central difference; needs model.jl, constitutive.jl
 include("material_point.jl")            # material point driver; needs constitutive.jl, model.jl
 include("topology.jl")                 # needs model.jl

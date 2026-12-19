@@ -596,6 +596,8 @@ function lagrangian_quadrature(::Val{1}, ::Val{2}, ::Val{2})
     return ξ, w
 end
 
+lagrangian_quadrature(::Val{1}, ::Val{3}, ::Val{2}) = lagrangian_quadrature(Val(1), Val(2), Val(2))
+
 function lagrangian_quadrature(::Val{1}, ::Val{3}, ::Val{3})
     g = sqrt(3 / 5)
     ξ = @SMatrix [-g g 0.0]

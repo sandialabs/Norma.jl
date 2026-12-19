@@ -31,7 +31,9 @@ Entries of one type keep their order in the list. A node that belongs to more
 than one condition, such as an interface edge node that also lies on a
 symmetry or clamped face, therefore ends up with its prescribed value.
 
-The `component` value is always one of `x`, `y`, or `z`. The `function` value is
+The `component` value is one of `x`, `y`, or `z`. On node sets of
+[beams](model.md), `Dirichlet` and `Nodal load` also accept `rotation x`,
+`rotation y`, and `rotation z`. The `function` value is
 a [function expression](functions.md) in `t, x, y, z`. Geometry is selected by a
 `node set` or `side set` name from the Exodus mesh, as noted per type.
 
@@ -53,6 +55,12 @@ Dirichlet:
     function: "0.01 * t"
 ```
 
+On the nodes of beams, `rotation x`, `rotation y` and `rotation z` prescribe
+the rotation. The value is the angle about the coordinate axis when the other
+two components of the node are held at zero. Prescribing a nonzero angle about
+more than one axis is not supported: the components are then imposed as
+increments in the frame of the rotating node.
+
 ## `Neumann`
 
 Applies a traction component over a side set.
@@ -68,6 +76,24 @@ Neumann:
   - side set: ssz+
     component: z
     function: "1.0e+09 * t"
+```
+
+## `Nodal load`
+
+Applies a force or a moment to every node of a node set. Its direction is
+fixed in space.
+
+| Key | Required | Meaning |
+|---|---|---|
+| `node set` | yes | nodes the load acts on |
+| `component` | yes | `x`, `y`, or `z` for a force; `rotation x`, `rotation y`, or `rotation z` for a moment about that axis, on the nodes of beams |
+| `function` | yes | load on each node; `x`, `y`, `z` are reference coordinates |
+
+```yaml
+Nodal load:
+  - node set: tip
+    component: z
+    function: "600.0 * t"
 ```
 
 ## `Neumann pressure`

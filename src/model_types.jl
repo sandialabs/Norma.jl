@@ -93,6 +93,50 @@ struct ElementBlockData
     # The thickness of a membrane or the cross-sectional area of a cable
     # (structural_elements.jl); one for solid elements.
     section::Float64
+    # The BeamData of a beam block (beam_elements.jl), otherwise nothing. The
+    # rows of its connectivity are the nodes followed by their rotational
+    # columns.
+    beam::Any
+end
+
+# Section of a beam (beam_elements.jl). `axis` is the given direction of the
+# first section axis, zero when the section is equal about both axes.
+# `stiffness` multiplies the strain measures: shear along axes 1 and 2,
+# extension, bending about axes 1 and 2, and torsion. The inertia per length is
+# about the same three axes.
+struct BeamSection
+    area::Float64
+    axis::SVector{3,Float64}
+    stiffness::SVector{6,Float64}
+    line_density::Float64
+    line_inertia::SVector{3,Float64}
+end
+
+# Data of the NN-node elements of a beam block, with NP integration points for
+# the energy and NM for the mass: the geometry G and H of every element for the
+# two rules, the reference strains, and the section forces and moments at every
+# point.
+struct BeamData{NN,NP,NM,L,G,H}
+    section::BeamSection
+    elements::Vector{G}
+    mass_elements::Vector{H}
+    strains::Vector{SVector{NP,SVector{6,Float64}}}
+    resultants::Matrix{SVector{6,Float64}}
+    critical_step::Base.RefValue{Float64}
+end
+
+# Nodes with rotations (beam_elements.jl). `node` lists them and `column` gives,
+# for every node of the mesh, its rotational column in the nodal arrays, or
+# zero. `R` is the rotation at the start of the step, `inertia` the rotational
+# inertia, `accumulated` the sum of the rotation vectors of the steps, and
+# `moment` the prescribed moment along the coordinate axes.
+struct RotationalNodes
+    node::Vector{Int64}
+    column::Vector{Int64}
+    R::Vector{SMatrix{3,3,Float64,9}}
+    inertia::Vector{SMatrix{3,3,Float64,9}}
+    accumulated::Matrix{Float64}
+    moment::Matrix{Float64}
 end
 
 # Anisotropic target for energetic mesh smoothing: a metric tensor field
@@ -212,6 +256,7 @@ mutable struct SolidMechanics <: Model
     # Nodal forces of the body acceleration, constant (structural_elements.jl).
     constant_body_force::Vector{Float64}
     body_acceleration::SVector{3,Float64}
+    rotations::RotationalNodes
 end
 
 # Whether a Model subtype's restart snapshot (nodal displacement/velocity)

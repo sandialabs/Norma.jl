@@ -27,8 +27,10 @@ const CableGradients{NN,NP,T} = SArray{Tuple{1,NN,NP},T}
 const MembraneGradients{NN,NP,T} = SArray{Tuple{2,NN,NP},T}
 const StructuralGradients{NN,NP,T} = Union{CableGradients{NN,NP,T},MembraneGradients{NN,NP,T}}
 
-const STRUCTURAL_ELEMENT_TYPES = Dict("membrane" => (TRI3, TRI6, QUAD4, QUAD9), "cable" => (BAR2, BAR3))
-const STRUCTURAL_SECTION_KEYS = Dict("membrane" => "thickness", "cable" => "area")
+const STRUCTURAL_ELEMENT_TYPES = Dict(
+    "membrane" => (TRI3, TRI6, QUAD4, QUAD9), "cable" => (BAR2, BAR3), "beam" => (BAR2, BAR3)
+)
+const STRUCTURAL_SECTION_KEYS = Dict("membrane" => "thickness", "cable" => "area", "beam" => "area")
 # The cable evaluates the material in a frame attached to its axis with equal
 # stretches in the normal directions, which requires an isotropic material.
 const CableMaterial = Union{SaintVenant_Kirchhoff,Neohookean,Reciprocal_Neohookean,SethHill,Hencky,J2Plasticity}
@@ -52,8 +54,9 @@ function structural_section(
         return 1.0
     end
     type = get(entry, "type", "")
-    haskey(STRUCTURAL_ELEMENT_TYPES, type) ||
-        norma_abortf("Block %s: the structural element type must be `membrane` or `cable`, not `%s`.", block_name, type)
+    haskey(STRUCTURAL_ELEMENT_TYPES, type) || norma_abortf(
+        "Block %s: the structural element type must be `membrane`, `cable` or `beam`, not `%s`.", block_name, type
+    )
     element_type in STRUCTURAL_ELEMENT_TYPES[type] ||
         norma_abortf("Block %s: %s elements cannot be used as a %s.", block_name, string(element_type), type)
     key = STRUCTURAL_SECTION_KEYS[type]
@@ -527,9 +530,10 @@ end
 # With a lumped mass the body force is that mass times the body acceleration,
 # so that a free body falls without deforming. The nodal forces above equal it
 # when the lumped masses are row sums, which those of TRI6 are not.
-function lump_body_force!(force::Vector{Float64}, lumped_mass::Vector{Float64}, b::SVector{3,Float64})
+function lump_body_force!(force::Vector{Float64}, lumped_mass::Vector{Float64}, b::SVector{3,Float64}, num_nodes::Int64)
     iszero(b) && return nothing
-    @inbounds for i in eachindex(force)
+    # Without the rotational columns of beams.
+    @inbounds for i in 1:(3 * num_nodes)
         force[i] = lumped_mass[i] * b[mod1(i, 3)]
     end
     return nothing
@@ -544,7 +548,8 @@ function add_body_force!(
     dN::SArray,
 ) where {NN,NP,T}
     for element in 1:block.num_elements
-        nodes = view(block.connectivity, :, element)
+        # A beam lists its rotational columns after its nodes.
+        nodes = view(block.connectivity, 1:NN, element)
         X = gather_nodal(reference, nodes, N)
         for point in 1:NP
             dvol = volume_element(dN[:, :, point], X) * block.mass_weights[point]

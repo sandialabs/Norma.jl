@@ -21,7 +21,7 @@ Each entry uses the same fields:
 | Key | Required | Meaning |
 |---|---|---|
 | `node set` | yes | node set to initialize |
-| `component` | yes | `x`, `y`, or `z` |
+| `component` | yes | `x`, `y`, or `z`; for a `velocity` on the nodes of beams also `rotation x`, `rotation y`, or `rotation z`, the components of the angular velocity |
 | `function` | yes | [function expression](functions.md) in `t, x, y, z` |
 
 For a `displacement` entry, the `function` gives the initial displacement; the

@@ -422,3 +422,93 @@ function quadratic_mesh(coords::Matrix{Float64}, connectivity::AbstractMatrix; p
     end
     return reduce(hcat, points), reduce(hcat, elements)
 end
+
+# Tests of structural elements: a mesh of one block named `body` with node
+# sets, the input of a run on it, and its material.
+function write_structural_mesh(path, type, coords, connectivity, node_sets)
+    init = Exodus.Initialization{Int32}(
+        Int32(3), Int32(size(coords, 2)), Int32(size(connectivity, 2)), Int32(1), Int32(length(node_sets)), Int32(0)
+    )
+    rm(path; force=true)
+    exo = Exodus.ExodusDatabase{Int32,Int32,Int32,Float64}(path, "w", init)
+    Exodus.write_coordinates(exo, coords)
+    Exodus.write_block(exo, 1, type, Matrix{Int32}(connectivity))
+    Exodus.write_name(exo, Block, 1, "body")
+    for (k, (name, nodes)) in enumerate(node_sets)
+        node_set = Exodus.NodeSet(Int32(k), Int32.(nodes))
+        Exodus.write_set(exo, node_set)
+        Exodus.write_name(exo, node_set, name)
+    end
+    Exodus.close(exo)
+    return nothing
+end
+
+const STRUCTURAL_E = 1.0e6
+const STRUCTURAL_ρ = 1000.0
+
+function structural_input(name, section; model="Saint-Venant Kirchhoff", ν=0.0, dynamic=nothing, Δt=1.0, stop=1.0)
+    integrator = Dict{String,Any}(
+        "type" => "quasi static", "initial time" => 0.0, "final time" => stop, "time step" => Δt
+    )
+    solver = Dict{String,Any}(
+        "type" => "Hessian minimizer",
+        "step" => "full Newton",
+        "minimum iterations" => 1,
+        "maximum iterations" => 50,
+        "relative tolerance" => 1.0e-12,
+        "absolute tolerance" => 1.0e-9,
+        "linear solver" => "direct",
+    )
+    if dynamic == :implicit
+        merge!(integrator, Dict("type" => "Newmark", "β" => 0.25, "γ" => 0.5))
+    elseif dynamic == :explicit
+        merge!(integrator, Dict("type" => "central difference", "CFL" => 0.9, "γ" => 0.5))
+        solver = Dict{String,Any}("type" => "explicit solver", "step" => "explicit")
+    end
+    zero_at(set) = [Dict{String,Any}("node set" => set, "component" => c, "function" => "0.0") for c in ("x", "y", "z")]
+    return Dict{String,Any}(
+        "type" => "single",
+        "name" => name,
+        "input mesh file" => "$name.g",
+        "output mesh file" => "$name.e",
+        "Exodus output interval" => 0,
+        "CSV output interval" => 0,
+        "model" => Dict{String,Any}(
+            "type" => "solid mechanics",
+            "structural elements" => Dict{String,Any}("body" => section),
+            "material" => Dict{String,Any}(
+                "blocks" => Dict{String,Any}("body" => "elastic"),
+                "elastic" => Dict{String,Any}(
+                    "model" => model,
+                    "elastic modulus" => STRUCTURAL_E,
+                    "Poisson's ratio" => ν,
+                    "density" => STRUCTURAL_ρ,
+                ),
+            ),
+        ),
+        "time integrator" => integrator,
+        "boundary conditions" => Dict{String,Any}("Dirichlet" => zero_at(name == "cable" ? "ends" : "edge")),
+        "solver" => solver,
+    )
+end
+
+function structural_material(model, ν; extra...)
+    return Norma.create_material(
+        merge(
+            Dict{String,Any}(
+                "model" => model, "elastic modulus" => STRUCTURAL_E, "Poisson's ratio" => ν, "density" => STRUCTURAL_ρ
+            ),
+            Dict{String,Any}(replace(string(k), "_" => " ") => v for (k, v) in extra),
+        ),
+    )
+end
+
+function write_cable(path, n, L; quadratic=false)
+    coords = zeros(3, n + 1)
+    coords[1, :] = range(0, L, n + 1)
+    connectivity = [e + a - 1 for a in 1:2, e in 1:n]
+    quadratic && ((coords, connectivity) = quadratic_mesh(coords, connectivity))
+    type = quadratic ? "BAR3" : "BAR2"
+    write_structural_mesh(path, type, coords, connectivity, [("all", axes(coords, 2)), ("ends", [1, n + 1])])
+    return nothing
+end

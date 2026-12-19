@@ -189,9 +189,13 @@ Each entry has these keys:
 
 | Key | Required | Meaning |
 |---|---|---|
-| `type` | yes | `membrane` or `cable` |
+| `type` | yes | `membrane`, `cable` or `beam` |
 | `thickness` | for a membrane | reference thickness, positive |
-| `area` | for a cable | reference cross-sectional area, positive |
+| `area` | for a cable or a beam | reference cross-sectional area, positive |
+| `second moments of area` | for a beam | about section axes 1 and 2; one number if they are equal |
+| `torsion constant` | for a beam | the torsional stiffness is the shear modulus times this number |
+| `shear correction factors` | no | for shear along axes 1 and 2; default 5/6 |
+| `orientation` | for a beam whose section differs between its axes | direction of section axis 1; its component along the beam is removed |
 
 ```yaml
 model:
@@ -217,7 +221,8 @@ model:
 A membrane is a surface and a cable is a curve in three dimensions. Their
 kinematics are exact for displacements and rotations of any magnitude, and
 their only unknowns are the three displacements of each node. Solid, membrane
-and cable blocks of one mesh may share nodes.
+and cable blocks of one mesh may share nodes. The rest of this section
+describes these two elements, and [Beams](#Beams) the third.
 
 | Element | `type` | Exodus names | Default integration points |
 |---|---|---|---|
@@ -258,6 +263,60 @@ and cable blocks of one mesh may share nodes.
   sum.
 - **Not implemented.** Nodal recovery, Schwarz coupling and periodic boundary
   conditions are rejected for models with structural elements.
+
+## Beams
+
+A beam is a curve with a rigid cross section at every point, which translates
+and rotates with the curve and may shear relative to it (Simo 1985; Simo and
+Vu-Quoc 1986). Displacements and rotations may have any magnitude. The
+elements are BAR2 and BAR3, with one and two integration points by default,
+which avoids shear locking.
+
+```yaml
+model:
+  type: solid mechanics
+  structural elements:
+    mast:
+      type: beam
+      area: 1.0e-02
+      second moments of area: [2.0e-05, 5.0e-06]
+      torsion constant: 1.2e-05
+      orientation: [0.0, 1.0, 0.0]
+```
+
+- **Section axes.** Axis 3 is the tangent of the beam, axis 1 the part of
+  `orientation` normal to it, and axis 2 the cross product of axes 3 and 1.
+- **Material.** `Saint-Venant Kirchhoff` is required. The section forces and
+  moments are linear in the strain measures of the beam, with the moduli E and
+  G of the material: G A k₁ and G A k₂ for shear, E A for extension, E I₁ and
+  E I₂ for bending and G J for torsion, where k₁ and k₂ are the shear
+  correction factors, I₁ and I₂ the second moments and J the torsion constant.
+- **Rotations.** Each node of a beam has three rotational unknowns besides its
+  displacements. Conditions address them with the components `rotation x`,
+  `rotation y` and `rotation z` in [`Dirichlet`](boundary-conditions.md) and
+  [`Nodal load`](boundary-conditions.md) conditions, and in initial velocities.
+- **Solver.** Quasi-static and Newmark analyses require the `Hessian
+  minimizer` with `linear solver: direct`, since the tangent is not symmetric.
+  `HHT alpha` is rejected.
+- **Newmark.** The update of the rotations is that of Simo and Vu-Quoc (1988),
+  in the frame of the rotating node. Energy and angular momentum are not
+  conserved exactly; their errors are of second order in the time step.
+- **Central difference.** The lumped rotational inertia is the polar one,
+  ρ (I₁ + I₂) per length, about every axis. It is exact for torsion and twice
+  the exact one for bending of a section with I₁ = I₂. The critical time step
+  is computed from the largest frequency of the elements in the reference
+  configuration, whatever the value of `stable time step`. For a slender beam
+  the frequency of the shear deformation can determine it.
+- **Output.** The nodal variables `rotation_x`, `rotation_y` and `rotation_z`
+  are the rotation vector of the node, and in dynamics `angular_velocity_x`,
+  `angular_velocity_y` and `angular_velocity_z` its angular velocity. The
+  element variables `section_force_1_p` to `section_force_3_p` and
+  `section_moment_1_p` to `section_moment_3_p` are the components along the
+  section axes at integration point `p`. The stress variables contain the
+  mean over the section of the axial and shear stress, without the stress of
+  the moments.
+- **Not implemented.** Restart, and the features listed above for all
+  structural elements.
 
 ## Body acceleration
 

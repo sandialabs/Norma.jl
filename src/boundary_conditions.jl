@@ -715,7 +715,35 @@ function apply_dirichlet_values!(model::SolidMechanics, node_indices::Vector{Int
 end
 
 function apply_bc(model::SolidMechanics, bc::SolidMechanicsDirichletBoundaryCondition)
-    return apply_dirichlet_values!(model, bc.node_set_node_indices, bc)
+    apply_dirichlet_values!(model, bc.node_set_node_indices, bc)
+    has_rotations(model) && subtract_accumulated_rotation!(model, bc.node_set_node_indices, bc.offset)
+    return nothing
+end
+
+function SolidMechanicsNodalLoadBoundaryCondition(model::Model, input_mesh::ExodusDatabase, bc_params::Parameters)
+    name = bc_params["node set"]
+    component_params, moment = split_rotation_component(bc_params)
+    offset = component_offset_from_string(component_params["component"])
+    node_set_id = node_set_id_from_name(name, input_mesh)
+    nodes = Int64.(Exodus.read_node_set_nodes(input_mesh, node_set_id))
+    moment && rotation_columns(model, nodes, name)
+    load = eval(Meta.parse(bc_params["function"]))
+    load_fun = eval(build_function(load, [t, x, y, z]; expression=Val(false)))
+    return SolidMechanicsNodalLoadBoundaryCondition(name, offset, node_set_id, nodes, moment, load_fun)
+end
+
+function apply_bc(model::SolidMechanics, bc::SolidMechanicsNodalLoadBoundaryCondition)
+    for node in bc.node_indices
+        X = view(model.reference, :, node)
+        load = Float64(bc.load_fun((model.time, X[1], X[2], X[3])))
+        if bc.moment
+            k = model.rotations.column[node] - length(model.rotations.column)
+            model.rotations.moment[bc.offset, k] += load
+        else
+            model.boundary_force[3 * (node - 1) + bc.offset] += load
+        end
+    end
+    return nothing
 end
 
 function apply_bc(model::SolidMechanics, bc::SolidMechanicsSideSetDirichletBoundaryCondition)

@@ -189,7 +189,9 @@ const MODEL_KEYS = Set([
 
 const NODAL_RECOVERY_KEYS = Set(["method", "stress", "von mises stress", "internal variables", "deformation gradient"])
 
-const STRUCTURAL_ELEMENT_KEYS = Set(["type", "thickness", "area"])
+const STRUCTURAL_ELEMENT_KEYS = Set([
+    "type", "thickness", "area", "second moments of area", "torsion constant", "shear correction factors", "orientation"
+])
 
 const METRIC_FIELD_KEYS = Set([
     "sizes",
@@ -361,6 +363,7 @@ const BC_ENTRY_KEYS = Dict(
     "Dirichlet" => Set(["node set", "side set", "function", "component"]),
     "OpInf Dirichlet" => Set(["node set", "function", "component", "model-directory", "ensemble-size"]),
     "Neumann" => Set(["side set", "function", "component"]),
+    "Nodal load" => Set(["node set", "function", "component"]),
     "Neumann pressure" => Set(["side set", "function", "follower"]),
     "Surface" => Set(["side set", "function", "enforcement", "penalty"]),
     "Robin" => Set(["side set", "function", "component", "robin parameter"]),
