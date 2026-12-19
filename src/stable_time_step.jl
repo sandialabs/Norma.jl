@@ -140,8 +140,11 @@ function reference_element_coordinates(element_type::ElementType)
         ]
     end
     element_type == BAR2 && return Float64[0 1; 0 0; 0 0]
+    element_type == BAR3 && return [0.0 1.0 0.5; 0.0 0.0 0.0; 0.0 0.0 0.0]
     element_type == TRI3 && return [0.0 1.0 0.5; 0.0 0.0 sqrt(3)/2; 0.0 0.0 0.0]
+    element_type == TRI6 && return [0.0 1.0 0.5 0.5 0.75 0.25; 0.0 0.0 sqrt(3)/2 0.0 sqrt(3)/4 sqrt(3)/4; 0 0 0 0 0 0]
     element_type == QUAD4 && return Float64[0 1 1 0; 0 0 1 1; 0 0 0 0]
+    element_type == QUAD9 && return [0 1 1 0 0.5 1 0.5 0 0.5; 0 0 1 1 0 0.5 1 0.5 0.5; 0 0 0 0 0 0 0 0 0]
     v = ([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.5, sqrt(3) / 2, 0.0], [0.5, sqrt(3) / 6, sqrt(2 / 3)])
     element_type == TETRA4 && return reduce(hcat, v)
     if element_type in (TETRA10, COMPOSITE_TETRA10)

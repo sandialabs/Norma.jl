@@ -87,6 +87,7 @@ function SolidMechanics(params::Parameters)
     end
     element_block_names = Exodus.read_names(input_mesh, Block)
     check_structural_input(model_params, element_block_names)
+    body_acceleration = parse_body_acceleration(model_params)
     materials = Vector{Solid}(undef, 0)
     kinematics = Undefined
     for element_block_name in element_block_names
@@ -344,7 +345,8 @@ function SolidMechanics(params::Parameters)
         create_element_value_buffers(block_data, num_nodes),
         nothing,
         restart_info !== nothing,
-        body_force_vector(block_data, materials, reference, parse_body_acceleration(model_params)),
+        body_force_vector(block_data, materials, reference, body_acceleration),
+        body_acceleration,
     )
 end
 
@@ -1313,6 +1315,9 @@ function evaluate(model::SolidMechanics, integrator::TimeIntegrator, solver::Sol
         model.lumped_mass = reduce_element_vector!(
             sized_vector!(model.lumped_mass, num_dofs), buffers, buffers.lumped_mass
         )
+    end
+    if flags.need_lumped_mass == true
+        lump_body_force!(body_force, model.lumped_mass, model.body_acceleration)
     end
     # The matrices too: the quasi-static Hessian aliases the stiffness, which
     # the readers of the previous values (the tangent predictor) copy.

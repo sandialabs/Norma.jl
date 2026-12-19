@@ -6,9 +6,11 @@
 
 @enum ElementType begin
     BAR2
+    BAR3
     TRI3
     TRI6
     QUAD4
+    QUAD9
     TETRA4
     TETRA10
     HEX8

@@ -503,6 +503,40 @@ function lagrangian_shape_functions(::Val{1}, ::Val{2}, ξ::SVector{1,T}) where 
     return N, dN, ddN
 end
 
+# The quadratic functions of a segment with its nodes at -1, 1 and 0, the
+# order of Exodus, with their first and second derivatives.
+function quadratic_segment(r::T) where {T}
+    N = @SVector [0.5 * r * (r - 1), 0.5 * r * (r + 1), 1 - r * r]
+    dN = @SVector [r - 0.5, r + 0.5, -2 * r]
+    ddN = @SVector [one(T), one(T), -2 * one(T)]
+    return N, dN, ddN
+end
+
+function lagrangian_shape_functions(::Val{1}, ::Val{3}, ξ::SVector{1,T}) where {T}
+    N, dN, ddN = quadratic_segment(ξ[1])
+    return N, SMatrix{1,3,T}(dN), SArray{Tuple{1,1,3},T,3}(ddN)
+end
+
+# Per node of a QUAD9 (corners, midpoints of the edges 1-2, 2-3, 3-4 and 4-1,
+# center), the function of quadratic_segment in each direction.
+const QUAD9_FUNCTIONS = ((1, 1), (2, 1), (2, 2), (1, 2), (3, 1), (2, 3), (3, 2), (1, 3), (3, 3))
+
+function lagrangian_shape_functions(::Val{2}, ::Val{9}, ξ::SVector{2,T}) where {T}
+    f, df, ddf = quadratic_segment(ξ[1])
+    g, dg, ddg = quadratic_segment(ξ[2])
+    N = SVector{9,T}(ntuple(a -> f[QUAD9_FUNCTIONS[a][1]] * g[QUAD9_FUNCTIONS[a][2]], Val(9)))
+    dN = MMatrix{2,9,T}(undef)
+    ddN = MArray{Tuple{2,2,9},T,3}(undef)
+    for (a, (i, j)) in enumerate(QUAD9_FUNCTIONS)
+        dN[1, a] = df[i] * g[j]
+        dN[2, a] = f[i] * dg[j]
+        ddN[1, 1, a] = ddf[i] * g[j]
+        ddN[2, 2, a] = f[i] * ddg[j]
+        ddN[1, 2, a] = ddN[2, 1, a] = df[i] * dg[j]
+    end
+    return N, SMatrix(dN), SArray(ddN)
+end
+
 function lagrangian_shape_functions(::Val{2}, ::Val{4}, ξ::SVector{2,T}) where {T}
     r, s = ξ
     ra = @SVector [-1, 1, 1, -1]
@@ -562,6 +596,15 @@ function lagrangian_quadrature(::Val{1}, ::Val{2}, ::Val{2})
     return ξ, w
 end
 
+function lagrangian_quadrature(::Val{1}, ::Val{3}, ::Val{3})
+    g = sqrt(3 / 5)
+    ξ = @SMatrix [-g g 0.0]
+    w = @SVector [5 / 9, 5 / 9, 8 / 9]
+    return ξ, w
+end
+
+lagrangian_quadrature(::Val{2}, ::Val{9}, ::Val{9}) = lagrangian_quadrature(Val(2), Val(4), Val(9))
+
 function lagrangian_quadrature(::Val{2}, ::Val{4}, ::Val{4})
     g = 1 / sqrt(3)
     ξ = @SMatrix [
@@ -618,12 +661,16 @@ function element_type_from_string(name::AbstractString)::ElementType
     s = uppercase(name)
     if s in ("BAR2", "BAR", "BEAM2", "BEAM", "TRUSS2", "TRUSS")
         return BAR2
+    elseif s in ("BAR3", "BEAM3", "TRUSS3")
+        return BAR3
     elseif s in ("TRI3", "TRI", "SHELL3", "TRISHELL3", "TRISHELL")
         return TRI3
-    elseif s == "TRI6"
+    elseif s in ("TRI6", "SHELL6", "TRISHELL6")
         return TRI6
     elseif s in ("QUAD4", "QUAD", "SHELL4", "SHELL")
         return QUAD4
+    elseif s in ("QUAD9", "SHELL9")
+        return QUAD9
     elseif s == "TETRA4" || s == "TETRA"
         return TETRA4
     elseif s == "TETRA10"
@@ -635,7 +682,11 @@ function element_type_from_string(name::AbstractString)::ElementType
     end
 end
 
-default_num_int_pts(::Val{BAR2}) = 1
+# Two and three points, with which the consistent mass of a segment has full
+# rank. With one point that of BAR2 is singular for the displacement that
+# alternates in sign from node to node.
+default_num_int_pts(::Val{BAR2}) = 2
+default_num_int_pts(::Val{BAR3}) = 3
 default_num_int_pts(::Val{TRI3}) = 3
 # 7-point Dunavant degree-5 rule: all positive weights and 7 > 6 nodes so
 # the element mass matrix Σ_p w_p N_p N_p^T is guaranteed full-rank for
@@ -644,6 +695,7 @@ default_num_int_pts(::Val{TRI3}) = 3
 # Schwarz Neumann projector H = ∫ N N^T dA was inverted with H \ I.
 default_num_int_pts(::Val{TRI6}) = 7
 default_num_int_pts(::Val{QUAD4}) = 4
+default_num_int_pts(::Val{QUAD9}) = 9
 default_num_int_pts(::Val{TETRA4}) = 4
 default_num_int_pts(::Val{TETRA10}) = 5
 default_num_int_pts(::Val{HEX8}) = 8
@@ -652,9 +704,11 @@ default_num_int_pts(::Val{COMPOSITE_TETRA10}) = 4
 default_num_int_pts(et::ElementType) = default_num_int_pts(Val(et))
 
 get_element_dim_nodes(::Val{BAR2}) = (1, 2)
+get_element_dim_nodes(::Val{BAR3}) = (1, 3)
 get_element_dim_nodes(::Val{TRI3}) = (2, 3)
 get_element_dim_nodes(::Val{TRI6}) = (2, 6)
 get_element_dim_nodes(::Val{QUAD4}) = (2, 4)
+get_element_dim_nodes(::Val{QUAD9}) = (2, 9)
 get_element_dim_nodes(::Val{TETRA4}) = (3, 4)
 get_element_dim_nodes(::Val{TETRA10}) = (3, 10)
 get_element_dim_nodes(::Val{HEX8}) = (3, 8)
@@ -662,9 +716,11 @@ get_element_dim_nodes(::Val{COMPOSITE_TETRA10}) = (3, 10)
 get_element_dim_nodes(et::ElementType) = get_element_dim_nodes(Val(et))
 
 is_barycentric(::Val{BAR2}) = false
+is_barycentric(::Val{BAR3}) = false
 is_barycentric(::Val{TRI3}) = true
 is_barycentric(::Val{TRI6}) = true
 is_barycentric(::Val{QUAD4}) = false
+is_barycentric(::Val{QUAD9}) = false
 is_barycentric(::Val{TETRA4}) = true
 is_barycentric(::Val{TETRA10}) = true
 is_barycentric(::Val{HEX8}) = false
@@ -674,12 +730,16 @@ is_barycentric(et::ElementType) = is_barycentric(Val(et))
 function get_element_type(dim::Integer, num_nodes::Integer)
     if dim == 1 && num_nodes == 2
         return BAR2
+    elseif dim == 1 && num_nodes == 3
+        return BAR3
     elseif dim == 2 && num_nodes == 3
         return TRI3
     elseif dim == 2 && num_nodes == 6
         return TRI6
     elseif dim == 2 && num_nodes == 4
         return QUAD4
+    elseif dim == 2 && num_nodes == 9
+        return QUAD9
     elseif dim == 3 && num_nodes == 4
         return TETRA4
     elseif dim == 3 && num_nodes == 10
@@ -856,7 +916,7 @@ end
 
 function is_inside_parametric(element_type::ElementType, ξ::AbstractVector{Float64}, tol::Float64=1e-6)
     factor = 1.0 + tol
-    if element_type == BAR2
+    if element_type == BAR2 || element_type == BAR3
         return -factor ≤ ξ[1] ≤ factor
     elseif element_type == TRI3 ||
         element_type == TRI6 ||
@@ -864,7 +924,7 @@ function is_inside_parametric(element_type::ElementType, ξ::AbstractVector{Floa
         element_type == TETRA10 ||
         element_type == COMPOSITE_TETRA10
         return sum(ξ) ≤ factor
-    elseif element_type == QUAD4
+    elseif element_type == QUAD4 || element_type == QUAD9
         return all(-factor .≤ ξ[1:2] .≤ factor)
     elseif element_type == HEX8
         return all(-factor .≤ ξ[1:3] .≤ factor)
@@ -949,11 +1009,11 @@ end
 
 # How far outside the parametric domain a projected point landed (0 = inside).
 function parametric_overshoot(element_type::ElementType, ξ::AbstractVector{Float64})
-    if element_type == BAR2
+    if element_type == BAR2 || element_type == BAR3
         return max(0.0, abs(ξ[1]) - 1.0)
     elseif element_type == TRI3 || element_type == TRI6
         return max(0.0, -ξ[1], -ξ[2], ξ[1] + ξ[2] - 1.0)
-    elseif element_type == QUAD4
+    elseif element_type == QUAD4 || element_type == QUAD9
         return max(0.0, abs(ξ[1]) - 1.0, abs(ξ[2]) - 1.0)
     else
         norma_abort("Unsupported side element type: $element_type")

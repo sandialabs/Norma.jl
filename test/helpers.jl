@@ -394,3 +394,31 @@ function restart_abort_message(material::Norma.Parameters; schwarz::Bool=false)
         end
     end
 end
+
+# Quadratic mesh (BAR3, TRI6, QUAD9) from the corner nodes of a linear one:
+# nodes at the midpoints of the edges and, for a quadrilateral, at the center,
+# each moved by `position`. Returns the coordinates and the connectivity.
+function quadratic_mesh(coords::Matrix{Float64}, connectivity::AbstractMatrix; position=identity)
+    num_corners = size(connectivity, 1)
+    edges = num_corners == 2 ? [(1, 2)] : [(a, mod1(a + 1, num_corners)) for a in 1:num_corners]
+    points = [coords[:, a] for a in axes(coords, 2)]
+    midpoints = Dict{Tuple{Int,Int},Int}()
+    elements = Vector{Int}[]
+    for corners in eachcol(connectivity)
+        element = collect(Int, corners)
+        for (a, b) in edges
+            key = minmax(Int(corners[a]), Int(corners[b]))
+            node = get!(midpoints, key) do
+                push!(points, position((coords[:, key[1]] + coords[:, key[2]]) / 2))
+                return length(points)
+            end
+            push!(element, node)
+        end
+        if num_corners == 4
+            push!(points, position(sum(coords[:, a] for a in corners) / 4))
+            push!(element, length(points))
+        end
+        push!(elements, element)
+    end
+    return reduce(hcat, points), reduce(hcat, elements)
+end

@@ -216,10 +216,17 @@ model:
 
 A membrane is a surface and a cable is a curve in three dimensions. Their
 kinematics are exact for displacements and rotations of any magnitude, and
-their only unknowns are the three displacements of each node. A membrane uses
-3-node triangles (Exodus names TRI3, SHELL3, TRISHELL3) or 4-node
-quadrilaterals (QUAD4, SHELL4). A cable uses 2-node segments (BAR2, BEAM2,
-TRUSS2). Solid, membrane and cable blocks of one mesh may share nodes.
+their only unknowns are the three displacements of each node. Solid, membrane
+and cable blocks of one mesh may share nodes.
+
+| Element | `type` | Exodus names | Default integration points |
+|---|---|---|---|
+| BAR2 | `cable` | BAR2, BEAM2, TRUSS2, BAR, BEAM, TRUSS | 2 |
+| BAR3 | `cable` | BAR3, BEAM3, TRUSS3 | 3 |
+| TRI3 | `membrane` | TRI3, SHELL3, TRISHELL3, TRI, TRISHELL | 3 |
+| TRI6 | `membrane` | TRI6, SHELL6, TRISHELL6 | 7 |
+| QUAD4 | `membrane` | QUAD4, SHELL4, QUAD, SHELL | 4 |
+| QUAD9 | `membrane` | QUAD9, SHELL9 | 9 |
 
 - **Material.** The three-dimensional material is used with the stress equal
   to zero in the directions normal to the surface or the curve. A Newton
@@ -240,6 +247,15 @@ TRUSS2). Solid, membrane and cable blocks of one mesh may share nodes.
   [critical time step](time-integrators.md) are available. The altitude is
   the length of a cable element, or the smallest altitude of a membrane
   element in its surface.
+  For a quadratic element it is twice the smallest altitude of
+  the linear elements that its nodes form.
+- **Integration points.** With fewer points than the default the consistent
+  mass can be singular, and an implicit dynamic run then admits spurious
+  oscillations. One point for BAR2 is such a case.
+- **Lumped mass.** The lumped masses are the row sums of the consistent mass,
+  except for TRI6, whose row sums are zero at the corners. Its lumped masses
+  are proportional to the diagonal of the consistent mass and have the same
+  sum.
 - **Not implemented.** Nodal recovery, Schwarz coupling and periodic boundary
   conditions are rejected for models with structural elements.
 
@@ -250,7 +266,8 @@ TRUSS2). Solid, membrane and cable blocks of one mesh may share nodes.
 | `body acceleration` | no | `[0.0, 0.0, 0.0]` | acceleration of a uniform body force, such as gravity: the force per unit reference volume is the density times this vector |
 
 The body acceleration acts on solid and structural elements and is constant in
-time. The overlap matching coupling rejects it.
+time. In explicit dynamics the nodal forces are the lumped masses times this
+vector, so that a free body falls without deforming. The overlap matching coupling rejects it.
 
 ```yaml
 model:

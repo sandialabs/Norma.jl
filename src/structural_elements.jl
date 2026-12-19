@@ -6,8 +6,8 @@
 
 # Geometrically exact membranes and cables with displacement unknowns only.
 #
-# A membrane is a surface (TRI3, QUAD4) and a cable a curve (BAR2) in three
-# dimensions. With G_α = ∂X/∂ξ^α the reference basis vectors and G^α their
+# A membrane is a surface (TRI3, TRI6, QUAD4, QUAD9) and a cable a curve
+# (BAR2, BAR3) in three dimensions. With G_α = ∂X/∂ξ^α the reference basis vectors and G^α their
 # dual, the gradients of the shape functions are ∇N_a = ∂N_a/∂ξ^α G^α, so that
 # x ⊗ ∇N is the deformation gradient restricted to the surface or the curve.
 # The other columns of the deformation gradient follow from the stress being
@@ -27,13 +27,13 @@ const CableGradients{NN,NP,T} = SArray{Tuple{1,NN,NP},T}
 const MembraneGradients{NN,NP,T} = SArray{Tuple{2,NN,NP},T}
 const StructuralGradients{NN,NP,T} = Union{CableGradients{NN,NP,T},MembraneGradients{NN,NP,T}}
 
-const STRUCTURAL_ELEMENT_TYPES = Dict("membrane" => (TRI3, QUAD4), "cable" => (BAR2,))
+const STRUCTURAL_ELEMENT_TYPES = Dict("membrane" => (TRI3, TRI6, QUAD4, QUAD9), "cable" => (BAR2, BAR3))
 const STRUCTURAL_SECTION_KEYS = Dict("membrane" => "thickness", "cable" => "area")
 # The cable evaluates the material in a frame attached to its axis with equal
 # stretches in the normal directions, which requires an isotropic material.
 const CableMaterial = Union{SaintVenant_Kirchhoff,Neohookean,Reciprocal_Neohookean,SethHill,Hencky,J2Plasticity}
 
-is_structural(element_type::ElementType) = element_type in (BAR2, TRI3, QUAD4, TRI6)
+is_structural(element_type::ElementType) = element_type in (BAR2, BAR3, TRI3, TRI6, QUAD4, QUAD9)
 is_structural(block::ElementBlockData) = is_structural(block.element_type)
 has_structural_elements(model::SolidMechanics) = any(is_structural, model.blocks)
 
@@ -330,6 +330,32 @@ function guarded_structural_response!(
     end
 end
 
+# The lumped mass of a six-node triangle. The row sums of its consistent mass
+# are zero at the corners. The masses are instead proportional to the diagonal
+# of the consistent mass and have the same sum (Hinton, Rock and Zienkiewicz,
+# 1976): 3/57 of the mass at a corner and 16/57 at a midside node of a
+# straight-sided triangle. For the other elements the row sums are positive,
+# and on an undistorted element they equal the masses of this rule.
+lumps_by_diagonal(::SMatrix{NN}) where {NN} = NN == 6
+
+function diagonal_lumped_mass!(
+    m::MVector, X::SMatrix{3,NN,T}, N::SMatrix{NN,NP,T}, dN::SArray, density_weights::AbstractVector{T}
+) where {NN,NP,T}
+    diagonal = zero(SVector{NN,T})
+    total = zero(T)
+    for point in 1:NP
+        _, measure, _ = tangential_gradients(dN[:, :, point], X)
+        dm = density_weights[point] * measure
+        diagonal += dm * N[:, point] .* N[:, point]
+        total += dm
+    end
+    scale = total / sum(diagonal)
+    for a in 1:NN, i in 1:3
+        m[3 * (a - 1) + i] = scale * diagonal[a]
+    end
+    return nothing
+end
+
 function evaluate_element!(
     model::SolidMechanics,
     arrays::ElementArrays,
@@ -375,6 +401,9 @@ function evaluate_element!(
         accumulate_element_arrays!(arrays, N[:, point], dNdX, P, AA, density, dvol, flags, true)
         model.stress[block_index][block_element_index][point] = σ
     end
+    if flags.compute_lumped_mass && lumps_by_diagonal(N)
+        diagonal_lumped_mass!(arrays.lumped_mass, X, N, dN, density * section * ip_weights)
+    end
     model.stored_energy[block_index][block_element_index] = element_energy
     store_element_values!(
         arrays, block_element_index, force_values, lumped_mass_values, stiffness_values, mass_values, flags
@@ -391,14 +420,44 @@ function element_volume(X::SMatrix{3,NN,T}, dN::StructuralGradients, weights::Ab
     return sum(tangential_gradients(dN[:, :, point], X)[2] * weights[point] for point in 1:size(dN, 3))
 end
 
+# The elements of two nodes per edge that the nodes of a quadratic element
+# form, by node.
+const LINEAR_PARTS_BAR3 = ((1, 3), (3, 2))
+const LINEAR_PARTS_TRI6 = ((1, 4, 6), (4, 2, 5), (6, 5, 3), (4, 5, 6))
+const LINEAR_PARTS_QUAD9 = ((1, 5, 9, 8), (5, 2, 6, 9), (9, 6, 3, 7), (8, 9, 7, 4))
+
+function linear_measure(X::SMatrix{3,NN}) where {NN}
+    NN == 2 && return norm(X[:, 2] - X[:, 1])
+    NN == 3 && return triangle_area(X[:, 1], X[:, 2], X[:, 3])
+    return quadrilateral_area(X[:, 1], X[:, 2], X[:, 3], X[:, 4])
+end
+
+function linear_altitude(X::SMatrix{3,NN}, measure) where {NN}
+    NN == 2 && return measure
+    edges = ntuple(a -> norm(X[:, mod1(a + 1, NN)] - X[:, a]), Val(NN))
+    NN == 3 && return 2 * measure / maximum(edges)
+    return min(measure / (0.5 * (edges[1] + edges[3])), measure / (0.5 * (edges[2] + edges[4])))
+end
+
+function smallest_part_altitude(X::SMatrix{3}, parts::NTuple{M,NTuple{K,Int}}) where {M,K}
+    return minimum(
+        ntuple(Val(M)) do k
+            part = X[:, SVector{K,Int}(parts[k])]
+            return linear_altitude(part, linear_measure(part))
+        end,
+    )
+end
+
 # Smallest altitude of a structural element: the length of a cable element;
 # twice the area over the longest edge of a triangle; the area of a
-# quadrilateral over the mean length of each pair of opposite edges.
+# quadrilateral over the mean length of each pair of opposite edges. For a
+# quadratic element, twice the smallest altitude of its linear parts, which
+# accounts for midside nodes away from the midpoints.
 function structural_altitude(element_type::ElementType, X::SMatrix{3,NN,T}, measure::T) where {NN,T}
-    element_type == BAR2 && return measure
-    edges = ntuple(a -> norm(X[:, mod1(a + 1, NN)] - X[:, a]), Val(NN))
-    element_type == TRI3 && return 2 * measure / maximum(edges)
-    return min(measure / (0.5 * (edges[1] + edges[3])), measure / (0.5 * (edges[2] + edges[4])))
+    element_type == BAR3 && return 2 * smallest_part_altitude(X, LINEAR_PARTS_BAR3)
+    element_type == TRI6 && return 2 * smallest_part_altitude(X, LINEAR_PARTS_TRI6)
+    element_type == QUAD9 && return 2 * smallest_part_altitude(X, LINEAR_PARTS_QUAD9)
+    return linear_altitude(X, measure)
 end
 
 # As the method for solid elements. The thickness or area multiplies both the
@@ -432,6 +491,7 @@ function element_omega_squared(
         add_stiffness!(K, dNdX, AA, dvol)
         add_lumped_mass!(m, N[:, point], density, dvol)
     end
+    lumps_by_diagonal(N) && diagonal_lumped_mass!(m, X, N, dN, density * weights)
     s = 1 ./ sqrt.(Vector(m))
     return eigmax(Symmetric(s .* Matrix(K) .* s'))
 end
@@ -462,6 +522,17 @@ function body_force_vector(
         add_body_force!(force, block, material.ρ * block.section * b, reference, block.mass_N, block.mass_dN)
     end
     return force
+end
+
+# With a lumped mass the body force is that mass times the body acceleration,
+# so that a free body falls without deforming. The nodal forces above equal it
+# when the lumped masses are row sums, which those of TRI6 are not.
+function lump_body_force!(force::Vector{Float64}, lumped_mass::Vector{Float64}, b::SVector{3,Float64})
+    iszero(b) && return nothing
+    @inbounds for i in eachindex(force)
+        force[i] = lumped_mass[i] * b[mod1(i, 3)]
+    end
+    return nothing
 end
 
 function add_body_force!(

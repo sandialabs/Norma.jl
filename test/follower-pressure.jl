@@ -40,23 +40,25 @@ function write_pressure_mesh(path, type, coords, connectivity, node_sets, sides)
 end
 
 # A square membrane of unit edge with n × n quadrilaterals in z = 0.
-function write_pressure_square(path, n)
+function write_pressure_square(path, n; quadratic=false)
     node(i, j) = i + (n + 1) * (j - 1)
     coords = zeros(3, (n + 1)^2)
     for j in 1:(n + 1), i in 1:(n + 1)
         coords[1:2, node(i, j)] = [(i - 1) / n, (j - 1) / n]
     end
     quads = reduce(hcat, [[node(i, j), node(i + 1, j), node(i + 1, j + 1), node(i, j + 1)] for j in 1:n for i in 1:n])
-    edge = [node(i, j) for j in 1:(n + 1) for i in 1:(n + 1) if i in (1, n + 1) || j in (1, n + 1)]
+    quadratic && ((coords, quads) = quadratic_mesh(coords, quads))
+    edge = findall(x -> any(v -> min(v, 1 - v) < 1.0e-9, x[1:2]), collect(eachcol(coords)))
     sides = (1:(n ^ 2), fill(1, n^2))
-    write_pressure_mesh(path, "SHELL4", coords, quads, [("all", 1:((n + 1) ^ 2)), ("edge", edge)], sides)
+    node_sets = [("all", axes(coords, 2)), ("edge", edge)]
+    write_pressure_mesh(path, quadratic ? "SHELL9" : "SHELL4", coords, quads, node_sets, sides)
     return nothing
 end
 
 # One eighth of a unit sphere: the faces x = 1, y = 1 and z = 1 of a cube
 # meshed by 2 n² triangles each and projected onto the sphere, with outward
 # normals.
-function write_pressure_sphere(path, n)
+function write_pressure_sphere(path, n; quadratic=false)
     numbers = Dict{NTuple{3,Int},Int}()
     points = Vector{Float64}[]
     function number(key)
@@ -71,10 +73,12 @@ function write_pressure_sphere(path, n)
         q = number.([key(i, j), key(i + 1, j), key(i + 1, j + 1), key(i, j + 1)])
         push!(triangles, q[[1, 2, 3]], q[[1, 3, 4]])
     end
-    coords = reduce(hcat, points)
+    coords, connectivity = reduce(hcat, points), reduce(hcat, triangles)
+    quadratic && ((coords, connectivity) = quadratic_mesh(coords, connectivity; position=normalize))
     planes = [("n$c", findall(<(1.0e-12), coords[d, :])) for (d, c) in enumerate("xyz")]
     sides = (1:length(triangles), fill(1, length(triangles)))
-    write_pressure_mesh(path, "TRI3", coords, reduce(hcat, triangles), [("all", 1:length(points)); planes], sides)
+    node_sets = [("all", axes(coords, 2)); planes]
+    write_pressure_mesh(path, quadratic ? "TRI6" : "TRI3", coords, connectivity, node_sets, sides)
     return nothing
 end
 
@@ -137,8 +141,8 @@ function residual_and_tangent(sim, u)
     return copy(sim.solver.gradient), copy(sim.solver.hessian)
 end
 
-@testset "Follower Pressure Tangent" begin
-    write_pressure_square("sheet.g", 3)
+function check_pressure_tangent(quadratic)
+    write_pressure_square("sheet.g", 3; quadratic)
     rng = MersenneTwister(11)
     input = pressure_input("sheet", "2.0e4*t*(1 + x + 2*y)")
     sim = pressure_simulation(input)
@@ -172,6 +176,13 @@ end
     _, K_symmetric = residual_and_tangent(sim, u)
     @test K_symmetric ≈ (K + K') / 2 rtol = 1.0e-12
     Norma.finalize_writing(sim)
+    return nothing
+end
+
+@testset "Follower Pressure Tangent" begin
+    for quadratic in (false, true)
+        check_pressure_tangent(quadratic)
+    end
 end
 
 @testset "Follower Pressure On A Closed Solid Surface" begin
@@ -207,8 +218,9 @@ end
     material = Norma.create_material(pressure_input("sheet", "0.0")["model"]["material"]["elastic"])
     p = sphere_pressure(material, 0.01, λ_exact)
     errors = Float64[]
-    for (n, linear_solver) in ((4, "direct"), (8, "direct"), (8, "cg"))
-        write_pressure_sphere("sheet.g", n)
+    cases = ((4, "direct", false), (8, "direct", false), (8, "cg", false), (2, "direct", true), (4, "direct", true))
+    for (n, linear_solver, quadratic) in cases
+        write_pressure_sphere("sheet.g", n; quadratic)
         input = pressure_input("sheet", "$p*t"; linear_solver)
         input["boundary conditions"]["Dirichlet"] = [prescribed("n$c", c, "0.0") for c in ("x", "y", "z")]
         # A membrane without stress has no stiffness along its normal.
@@ -224,6 +236,8 @@ end
     @test errors[2] < 5.0e-3
     @test log2(errors[1] / errors[2]) > 1.7
     @test errors[3] ≈ errors[2] rtol = 1.0e-4
+    @test errors[5] < 1.0e-4
+    @test log2(errors[4] / errors[5]) > 3.0
 end
 
 @testset "Follower Pressure Energy Balance" begin

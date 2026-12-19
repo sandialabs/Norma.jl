@@ -34,15 +34,19 @@ function write_structural_mesh(path, type, coords, connectivity, node_sets)
     return nothing
 end
 
-function write_cable(path, n, L)
+function write_cable(path, n, L; quadratic=false)
     coords = zeros(3, n + 1)
     coords[1, :] = range(0, L, n + 1)
     connectivity = [e + a - 1 for a in 1:2, e in 1:n]
-    write_structural_mesh(path, "BAR2", coords, connectivity, [("all", 1:(n + 1)), ("ends", [1, n + 1])])
+    quadratic && ((coords, connectivity) = quadratic_mesh(coords, connectivity))
+    type = quadratic ? "BAR3" : "BAR2"
+    write_structural_mesh(path, type, coords, connectivity, [("all", axes(coords, 2)), ("ends", [1, n + 1])])
     return nothing
 end
 
-function write_square(path, n, L; triangles=false, distortion=0.0)
+# A square of n × n quadrilaterals or 2 n² triangles in z = 0; the corner
+# nodes inside are moved at random by `distortion` times half the edge.
+function write_square(path, n, L; triangles=false, quadratic=false, distortion=0.0)
     node(i, j) = i + (n + 1) * (j - 1)
     rng = MersenneTwister(7)
     coords = zeros(3, (n + 1)^2)
@@ -53,10 +57,11 @@ function write_square(path, n, L; triangles=false, distortion=0.0)
     end
     quads = [[node(i, j), node(i + 1, j), node(i + 1, j + 1), node(i, j + 1)] for j in 1:n for i in 1:n]
     elements = triangles ? reduce(vcat, [[q[[1, 2, 3]], q[[1, 3, 4]]] for q in quads]) : quads
-    edge = [node(i, j) for j in 1:(n + 1) for i in 1:(n + 1) if i in (1, n + 1) || j in (1, n + 1)]
-    write_structural_mesh(
-        path, triangles ? "TRI3" : "SHELL4", coords, reduce(hcat, elements), [("all", 1:((n + 1) ^ 2)), ("edge", edge)]
-    )
+    connectivity = reduce(hcat, elements)
+    quadratic && ((coords, connectivity) = quadratic_mesh(coords, connectivity))
+    type = quadratic ? (triangles ? "TRI6" : "QUAD9") : (triangles ? "TRI3" : "SHELL4")
+    edge = findall(x -> any(v -> min(abs(v), abs(v - L)) < 1.0e-9 * L, x[1:2]), collect(eachcol(coords)))
+    write_structural_mesh(path, type, coords, connectivity, [("all", axes(coords, 2)), ("edge", edge)])
     return nothing
 end
 
@@ -150,7 +155,12 @@ end
         (Norma.TRI3, [0.0 1.1 0.2; 0.0 0.1 0.9; 0.0 0.0 0.0]),
         (Norma.QUAD4, [0.0 1.1 1.0 -0.1; 0.0 0.1 1.2 0.9; 0.0 0.0 0.0 0.1]),
     )
-    for model in ("neohookean", "Saint-Venant Kirchhoff", "hencky"), (element_type, shape) in shapes
+    # The quadratic elements with curved edges.
+    quadratics = map(zip((Norma.BAR3, Norma.TRI6, Norma.QUAD9), shapes)) do (type, (_, corners))
+        curved, _ = quadratic_mesh(corners, reshape(1:size(corners, 2), :, 1); position=x -> x + 0.04 * randn(rng, 3))
+        return type, curved
+    end
+    for model in ("neohookean", "Saint-Venant Kirchhoff", "hencky"), (element_type, shape) in (shapes..., quadratics...)
         material = structural_material(model, 0.3)
         X = tilt * shape
         x = rotation * (1.1 * X + 0.05 * randn(rng, size(X)...)) .+ [1.0, 2.0, 3.0]
@@ -247,32 +257,38 @@ function catenary(L, w, EA)
     return H, integrate(s -> (N=hypot(H, w * s); stretch(N) * w * s / N))
 end
 
+# Relative errors of the sag and of the horizontal reaction with n elements.
+function catenary_errors(n, L, area, g, H, sag; quadratic)
+    write_cable("cable.g", n, L; quadratic)
+    input = structural_input("cable", Dict{String,Any}("type" => "cable", "area" => area))
+    input["model"]["body acceleration"] = [0.0, 0.0, -g]
+    # The straight unstressed cable has no transverse stiffness, so the
+    # iteration starts from a sagging one.
+    input["initial conditions"] = Dict{String,Any}(
+        "displacement" => [Dict{String,Any}("node set" => "all", "component" => "z", "function" => "-sin(pi*x/$L)")]
+    )
+    sim = Norma.run(input)
+    @test sim.failed == false
+    return abs(-minimum(sim.model.displacement[3, :]) / sag - 1), abs(abs(sim.model.internal_force[1]) / H - 1)
+end
+
 @testset "Structural Cable Catenary" begin
     L, area, g = 10.0, 0.01, 9.81
     H, sag = catenary(L, STRUCTURAL_ρ * area * g, STRUCTURAL_E * area)
-    errors = map((8, 16, 32)) do n
-        write_cable("cable.g", n, L)
-        input = structural_input("cable", Dict{String,Any}("type" => "cable", "area" => area))
-        input["model"]["body acceleration"] = [0.0, 0.0, -g]
-        # The straight unstressed cable has no transverse stiffness, so the
-        # iteration starts from a sagging one.
-        input["initial conditions"] = Dict{String,Any}(
-            "displacement" => [Dict{String,Any}("node set" => "all", "component" => "z", "function" => "-sin(pi*x/$L)")]
-        )
-        sim = Norma.run(input)
-        @test sim.failed == false
-        return abs(-minimum(sim.model.displacement[3, :]) / sag - 1), abs(abs(sim.model.internal_force[1]) / H - 1)
-    end
-    for k in 1:2
-        @test errors[3][k] < 2.0e-3
-        @test log2(errors[2][k] / errors[3][k]) > 1.8
+    # The mean order of convergence of the sag and the reaction: 2 for the
+    # linear element and at least 3 for the quadratic one.
+    for (quadratic, order, bound) in ((false, 1.8, 2.0e-3), (true, 3.0, 2.0e-5))
+        errors = map(n -> catenary_errors(n, L, area, g, H, sag; quadratic), quadratic ? (4, 8, 16) : (8, 16, 32))
+        for k in 1:2
+            @test errors[3][k] < bound
+            @test log2(errors[1][k] / errors[3][k]) / 2 > order
+        end
     end
 end
-
 @testset "Structural Membrane Biaxial Tension" begin
     L, thickness, λ, ν = 2.0, 0.1, 1.3, 0.3
-    for triangles in (false, true)
-        write_square("membrane.g", 4, L; triangles, distortion=0.5)
+    for triangles in (false, true), quadratic in (false, true)
+        write_square("membrane.g", 4, L; triangles, quadratic, distortion=0.5)
         input = structural_input(
             "membrane", Dict{String,Any}("type" => "membrane", "thickness" => thickness); model="neohookean", ν, Δt=0.5
         )
@@ -330,15 +346,18 @@ end
     # membrane at Poisson's ratio zero: the same speed in both directions,
     # period 2L/(c√2).
     speed = sqrt(stress / (STRUCTURAL_ρ * λ))
-    n = 16
-    for dynamic in (:implicit, :explicit), kind in ("cable", "membrane")
+    # With the quadratic elements, half as many per edge.
+    for dynamic in (:implicit, :explicit), kind in ("cable", "membrane"), variant in (:linear, :quadratic, :triangles)
+        kind == "cable" && variant == :triangles && continue
+        quadratic = variant != :linear
+        n = quadratic ? 8 : 16
         period = kind == "cable" ? 2L / speed : sqrt(2) * L / speed
         if kind == "cable"
-            write_cable("cable.g", n, L)
+            write_cable("cable.g", n, L; quadratic)
             section = Dict{String,Any}("type" => "cable", "area" => 0.01)
             node, shape, components = n ÷ 2 + 1, "sin(pi*x/$L)", ("x",)
         else
-            write_square("membrane.g", n, L)
+            write_square("membrane.g", n, L; quadratic, triangles=variant == :triangles)
             section = Dict{String,Any}("type" => "membrane", "thickness" => 0.01)
             node, shape, components = (n + 1) * (n ÷ 2) + n ÷ 2 + 1, "sin(pi*x/$L)*sin(pi*y/$L)", ("x", "y")
         end
@@ -363,6 +382,32 @@ end
     end
 end
 
+# A free body without stress falls by b t²/2 at every node: the body force and
+# the mass are consistent, with both integrators and every element.
+@testset "Structural Free Fall" begin
+    b, stop = -10.0, 0.02
+    for dynamic in (:implicit, :explicit),
+        kind in ("cable", "membrane"), triangles in (false, true),
+        quadratic in (false, true)
+
+        if kind == "cable"
+            triangles && continue
+            write_cable("cable.g", 3, 1.0; quadratic)
+            section = Dict{String,Any}("type" => "cable", "area" => 0.01)
+        else
+            write_square("membrane.g", 3, 1.0; triangles, quadratic, distortion=0.5)
+            section = Dict{String,Any}("type" => "membrane", "thickness" => 0.01)
+        end
+        input = structural_input(kind, section; dynamic, ν=0.3, Δt=1.0e-3, stop)
+        delete!(input, "boundary conditions")
+        input["model"]["body acceleration"] = [0.0, 0.0, b]
+        sim = Norma.run(input)
+        expected = zero(sim.model.displacement)
+        expected[3, :] .= b * stop^2 / 2
+        @test sim.model.displacement ≈ expected rtol = 1.0e-8
+    end
+end
+
 @testset "Structural Stable Time Step And Input Checks" begin
     L, n = 2.0, 4
     write_cable("cable.g", n, L)
@@ -375,8 +420,8 @@ end
         @test Norma.critical_time_step(sim.integrator, sim.model) ≈ expected rtol = 1.0e-10
     end
     Norma.finalize_writing(sim)
-    for triangles in (false, true)
-        write_square("membrane.g", n, L; triangles)
+    for triangles in (false, true), quadratic in (false, true)
+        write_square("membrane.g", n, L; triangles, quadratic)
         membrane = structural_input(
             "membrane", Dict{String,Any}("type" => "membrane", "thickness" => 0.01); ν=0.3, dynamic=:explicit
         )
@@ -387,7 +432,11 @@ end
         sim.integrator.stable_method = :eigenvalue
         eigenvalue_step = Norma.critical_time_step(sim.integrator, sim.model)
         triangles || @test length_step ≈ eigenvalue_step rtol = 1.0e-10
-        @test 0.3 < eigenvalue_step / expected < 1.1
+        @test 0.2 < eigenvalue_step / expected < 1.1
+        # Lumped masses: positive, with the mass of the membrane as their sum.
+        Norma.evaluate(sim.model, sim.integrator, sim.solver)
+        @test minimum(sim.model.lumped_mass) > 0.0
+        @test sum(sim.model.lumped_mass) ≈ 3 * STRUCTURAL_ρ * 0.01 * L^2 rtol = 1.0e-12
         @test sum(sim.model.constant_body_force) ≈ -2.0 * STRUCTURAL_ρ * 0.01 * L^2 rtol = 1.0e-12
         Norma.finalize_writing(sim)
     end

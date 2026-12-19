@@ -211,6 +211,7 @@ mutable struct SolidMechanics <: Model
     restarted::Bool
     # Nodal forces of the body acceleration, constant (structural_elements.jl).
     constant_body_force::Vector{Float64}
+    body_acceleration::SVector{3,Float64}
 end
 
 # Whether a Model subtype's restart snapshot (nodal displacement/velocity)
