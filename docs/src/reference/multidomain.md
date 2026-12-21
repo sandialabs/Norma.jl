@@ -838,7 +838,10 @@ Schwarz section:
   bending took 4 Schwarz iterations with Anderson acceleration and 55 with the
   fixed `relaxation parameter: 0.3`, at a relative tolerance of 1e-9. With
   tip rotations of 11 degrees per stop the example
-  `examples/nonoverlap/static-same-step/beam-solid` took 13 to 26.
+  `examples/nonoverlap/static-same-step/beam-solid` took 12 to 16 at a
+  relative tolerance of 1e-8. At 1e-9 it took up to 26 on Linux, and on macOS
+  (arm64) the relative update stayed between 3e-9 and 2e-7 after 13 iterations
+  of the third stop, which then reached the limit of 32.
 - `aitken scope: global` is not supported.
 - Both subdomains must be quasi-static and use the time step of the
   controller. Dynamics, and the coupling of membranes and cables, are not
