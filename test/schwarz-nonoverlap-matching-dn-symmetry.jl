@@ -45,15 +45,18 @@ function seam_run(kind::String; interface_solve::String="iterative", tolerance=n
         rows = readlines("seam-energy.csv")
         i = findfirst(==("rate_invariant_total"), split(rows[1], ","))
         invariant = [parse(Float64, split(row, ",")[i]) for row in rows[2:end]]
-        (sim=sim, invariant=invariant)
+        return (sim=sim, invariant=invariant)
     end
     rm(dir; recursive=true, force=true)
     return result
 end
 
 seam_subsim(run, name) = run.sim.subsims[findfirst(s -> s.name == name, run.sim.subsims)]
-seam_dn_bc(subsim) =
-    only(bc for bc in subsim.model.boundary_conditions if bc isa Norma.SolidMechanicsNonOverlapSchwarzBoundaryCondition)
+function seam_dn_bc(subsim)
+    return only(
+        bc for bc in subsim.model.boundary_conditions if bc isa Norma.SolidMechanicsNonOverlapSchwarzBoundaryCondition
+    )
+end
 
 const SEAM_FULL = seam_run("full")
 const SEAM_QUARTER = seam_run("quarter")
@@ -79,7 +82,9 @@ end
     @test all(held[1, z_axis_nodes] .& held[2, z_axis_nodes])
     # The force applied on the Neumann side is Π_Dᵀ r_D with the held rows zeroed.
     m = upper.model
-    r_D = reshape(Norma.extract_local_vector(bc_D, -(m.internal_force + Norma.dalembert_inertia_minus_loads(m)), 3), 3, :)
+    r_D = reshape(
+        Norma.extract_local_vector(bc_D, -(m.internal_force + Norma.dalembert_inertia_minus_loads(m)), 3), 3, :,
+    )
     r_D[held] .= 0.0
     expected = vec(transpose(transpose(bc_D.dirichlet_projector) * transpose(r_D)))
     @test norm(bc_N.transferred_force - expected) ≤ 1.0e-12 * norm(expected)

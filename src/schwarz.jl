@@ -2220,7 +2220,9 @@ function dn_interface_residuals(model::SolidMechanics, bc::SolidMechanicsConstra
     end
     if !isempty(f_N) && length(model.internal_force) == length(model.displacement)
         dofs = interface_dofs(bc)
-        r_D = zero_held!(reshape(-(model.internal_force[dofs] + dalembert_inertia_minus_loads(model, dofs)), 3, :), held)
+        r_D = zero_held!(
+            reshape(-(model.internal_force[dofs] + dalembert_inertia_minus_loads(model, dofs)), 3, :), held
+        )
         if bc isa SolidMechanicsOverlapMatchingSchwarzBoundaryCondition
             force_residual = overlap_force_residual(P, r_D, reshape(f_N, 3, :), n_sim)
         elseif W_N_factor !== nothing && size(W_N_factor, 1) == length(n_map)
