@@ -1,0 +1,36 @@
+name: Next Julia release
+
+# CI tests Julia 1.13 only. This workflow runs the quick set weekly on the
+# newest prerelease of Julia ('pre', or the newest release when no prerelease
+# is newer), so that a change in the next release is seen before the machines
+# move to it; the 1.13 change of string hashing, which reordered the
+# suggestions of the input validation, was found only at the upgrade. A
+# failure here does not block anything and is not rerun.
+on:
+  schedule:
+    - cron: '0 8 * * 1'
+  workflow_dispatch:
+
+jobs:
+  quick:
+    name: Quick set - Julia pre - ubuntu-latest
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Julia
+        uses: julia-actions/setup-julia@v2
+        with:
+          version: 'pre'
+
+      - name: Cache Julia artifacts
+        uses: julia-actions/cache@v2
+
+      - name: Build project
+        uses: julia-actions/julia-buildpkg@v1
+
+      # The compat bound julia = "1.13" admits every later 1.x release.
+      - name: Run the quick set
+        run: julia --color=no --project=. -e 'using Pkg; Pkg.test(; test_args=["--quick"])'

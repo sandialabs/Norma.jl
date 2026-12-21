@@ -1,0 +1,16 @@
+reset
+create vertex 0 0 0
+create vertex 10 0 0
+create curve vertex 1 2
+curve 1 interval 32
+mesh curve 1
+block 1 curve 1
+block 1 element type bar2
+block 1 name "cable"
+nodeset 1 vertex 1 2
+nodeset 1 name "ends"
+nodeset 2 curve 1
+nodeset 2 name "all"
+set exodus netcdf4 off
+set large exodus file on
+export mesh "cable.g" overwrite

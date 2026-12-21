@@ -1,0 +1,17 @@
+reset
+create vertex 0 0 0
+create vertex 29.28932188134524 70.71067811865476 0
+create vertex 100 0 0
+create curve arc center vertex 3 1 2 radius 100 normal 0 0 -1
+curve 1 interval 8
+mesh curve 1
+block 1 curve 1
+block 1 element type bar3
+block 1 name "beam"
+nodeset 1 vertex 1
+nodeset 1 name "root"
+nodeset 2 vertex 2
+nodeset 2 name "tip"
+set exodus netcdf4 off
+set large exodus file on
+export mesh "beam.g" overwrite

@@ -1,0 +1,61 @@
+# Cantilever along a circular arc of 45 degrees and radius 100 in the plane
+# z = 0, with a square section of unit area and a force of 600 along z at its
+# tip (Bathe and Bolourchi 1979). The tip moves to about (15.68, 47.15, 53.48).
+type: single
+input mesh file: beam.g
+output mesh file: beam.e
+Exodus output interval: 0.125
+CSV output interval: 0
+model:
+  type: solid mechanics
+  structural elements:
+    beam:
+      type: beam
+      area: 1.0
+      second moments of area: 0.08333333333333333
+      torsion constant: 0.16666666666666667
+  material:
+    blocks:
+      beam: elastic
+    elastic:
+      model: Saint-Venant Kirchhoff
+      elastic modulus: 1.0e+07
+      Poisson's ratio: 0.0
+      density: 1.0
+time integrator:
+  type: quasi static
+  initial time: 0.0
+  final time: 1.0
+  time step: 0.125
+boundary conditions:
+  Dirichlet:
+    - node set: root
+      component: x
+      function: "0.0"
+    - node set: root
+      component: y
+      function: "0.0"
+    - node set: root
+      component: z
+      function: "0.0"
+    - node set: root
+      component: rotation x
+      function: "0.0"
+    - node set: root
+      component: rotation y
+      function: "0.0"
+    - node set: root
+      component: rotation z
+      function: "0.0"
+  Nodal load:
+    - node set: tip
+      component: z
+      function: "600.0 * t"
+solver:
+  type: Hessian minimizer
+  step: full Newton
+  linear solver: direct
+  minimum iterations: 1
+  maximum iterations: 50
+  relative tolerance: 1.0e-10
+  absolute tolerance: 1.0e-06

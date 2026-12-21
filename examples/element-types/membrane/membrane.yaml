@@ -1,0 +1,57 @@
+# Square membrane of edge 1 m stretched by 5 % in both directions, then
+# loaded by a follower pressure that increases from 0 to 200 Pa.
+type: single
+input mesh file: membrane.g
+output mesh file: membrane.e
+Exodus output interval: 0.25
+CSV output interval: 0
+model:
+  type: solid mechanics
+  structural elements:
+    sheet:
+      type: membrane
+      thickness: 0.01
+  material:
+    blocks:
+      sheet: rubber
+    rubber:
+      model: neohookean
+      elastic modulus: 1.0e+06
+      Poisson's ratio: 0.3
+      density: 1000.0
+time integrator:
+  type: quasi static
+  initial time: 0.0
+  final time: 1.0
+  time step: 0.25
+initial conditions:
+  displacement:
+    - node set: all
+      component: x
+      function: "0.05*x"
+    - node set: all
+      component: y
+      function: "0.05*y"
+boundary conditions:
+  Dirichlet:
+    - node set: edge
+      component: x
+      function: "0.05*x"
+    - node set: edge
+      component: y
+      function: "0.05*y"
+    - node set: edge
+      component: z
+      function: "0.0"
+  Neumann pressure:
+    - side set: face
+      function: "200.0*t"
+      follower: true
+solver:
+  type: Hessian minimizer
+  step: full Newton
+  linear solver: direct
+  minimum iterations: 1
+  maximum iterations: 50
+  relative tolerance: 1.0e-10
+  absolute tolerance: 1.0e-08

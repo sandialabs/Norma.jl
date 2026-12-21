@@ -58,6 +58,31 @@ end
     end
 end
 
+# BAR3 and QUAD9: each function is one at its node and zero at the others, the
+# first and second derivatives agree with central differences, and the default
+# rule integrates ξ₁⁴ exactly.
+@testset "Quadratic Lagrangian Shape Functions" begin
+    nodes = Dict(Norma.BAR3 => [-1.0 1.0 0.0], Norma.QUAD9 => [-1.0 1 1 -1 0 1 0 -1 0; -1 -1 1 1 -1 0 1 0 0])
+    for (element_type, ξ_nodes) in nodes
+        D, NN = size(ξ_nodes)
+        @test reduce(hcat, [Norma.interpolate(element_type, ξ_nodes[:, a])[1] for a in 1:NN]) ≈ [a == b for a in 1:NN, b in 1:NN]
+        ξ = [0.3, -0.7][1:D]
+        N, dN, ddN = Norma.interpolate(element_type, ξ)
+        @test sum(N) ≈ 1.0
+        h = 1.0e-6
+        for i in 1:D
+            step = h * (1:D .== i)
+            Np, dNp, _ = Norma.interpolate(element_type, ξ + step)
+            Nm, dNm, _ = Norma.interpolate(element_type, ξ - step)
+            @test dN[i, :] ≈ (Np - Nm) / 2h atol = 1.0e-9
+            @test ddN[:, i, :] ≈ (dNp - dNm) / 2h atol = 1.0e-8
+        end
+        N_points, _, w = Norma.isoparametric(element_type, Norma.default_num_int_pts(element_type))
+        ξ₁ = vec(ξ_nodes[1, :]' * N_points)
+        @test sum(w .* ξ₁ .^ 4) ≈ 2.0^D / 5
+    end
+end
+
 @testset "Barycentric Quadrature And Interpolation" begin
     @testset "Tri3 1 Point" begin
         N, dN, w, ξ = Norma.barycentric(Val(2), Val(3), Val(1))

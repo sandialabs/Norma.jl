@@ -64,6 +64,9 @@ julia --project=.. runtests.jl --quick --filter dynamic
 # List all tests
 julia --project=.. runtests.jl --list
 
+# Every third test of the selected set, starting with the first (CI coverage shards)
+julia --project=.. runtests.jl --with-nnopinf --shard 1/3
+
 # With neural-network OpInf (requires norma-opinf Python package)
 julia --project=.. runtests.jl --with-nnopinf
 ```
@@ -103,9 +106,12 @@ Every major component splits into:
 | `model_types.jl` / `model.jl` | `SolidMechanics` struct (mesh, DOFs, forces, stiffness/mass matrices, kinematics) |
 | `constitutive_types.jl` / `constitutive.jl` | Material hierarchy: `Material → Solid → {Elastic, Inelastic}`; stress computation |
 | `solver_types.jl` / `solver.jl` | `HessianMinimizer` (Newton), `ExplicitSolver`, `SteepestDescent`; line search; the reduced system on the free degrees of freedom (`ReducedSystem`) and the direct solver (CHOLMOD under the nested-dissection ordering of METIS, `fill_reducing_ordering`; UMFPACK's LU under its own METIS ordering, `umfpack_lu`, its numeric part freed right after each solve and its symbolic analysis reused while the pattern is unchanged, `solve_linear_lu!`) |
+| `structural_elements.jl` | geometrically exact membranes (TRI3, TRI6, QUAD4, QUAD9) and cables (BAR2, BAR3) with displacement unknowns: element evaluation with zero normal stress, stable time step; `body acceleration` |
+| `beam_elements.jl` | geometrically exact beams (BAR2, BAR3): each beam node has a second column in the nodal arrays (after the mesh nodes; `num_mesh_nodes`) with the rotation vector of the step, moved into `model.rotations.R` by `commit_rotations!` when the step is accepted; moments, angular velocities and accelerations are components in the nodal frame |
 | `conjugate_gradient.jl` | preconditioned conjugate gradient on a reused workspace (`preconditioner: none`, `jacobi`, `cholesky`), passes in fixed chunks pinned to threads |
 | `time_integrator_types.jl` / `time_integrator.jl` | Implicit (Newmark) and explicit time stepping schemes |
 | `ics_bcs_types.jl` / `ics_bcs.jl` | Initial and boundary conditions |
+| `follower_pressure.jl` | `Neumann pressure` with `follower: true`: forces on the current surface, updated at the end of every `evaluate(model, ...)`, and their derivative in `model.stiffness` |
 | `interpolation_types.jl` / `interpolation.jl` | FEM shape functions and quadrature |
 | `io.jl` | Exodus mesh I/O, CSV output for ROM snapshots, mesh smoothing |
 | `minitensor.jl` | Tensor algebra utilities (used in constitutive models and tests) |

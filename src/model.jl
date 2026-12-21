@@ -58,9 +58,16 @@ function SolidMechanics(params::Parameters)
     input_mesh = params["input_mesh"]
     model_params = params["model"]
     coords = read_coordinates(input_mesh)
-    num_nodes = Exodus.num_nodes(input_mesh.init)
+    element_block_names = Exodus.read_names(input_mesh, Block)
+    mesh_nodes = Int64(Exodus.num_nodes(input_mesh.init))
+    rotations = create_rotational_nodes(model_params, input_mesh, element_block_names, mesh_nodes)
+    # The columns of the nodal arrays: the nodes, then the rotations of beams.
+    num_nodes = mesh_nodes + length(rotations.node)
     reference = Matrix{Float64}(undef, 3, num_nodes)
     restart_info = get(params, "restart_info", nothing)
+    restart_info !== nothing &&
+        !isempty(rotations.node) &&
+        norma_abort("Restart is not implemented for models with beams.")
     if restart_info === nothing
         displacement = zeros(3, num_nodes)
         velocity = zeros(3, num_nodes)
@@ -69,8 +76,11 @@ function SolidMechanics(params::Parameters)
         velocity = copy(restart_info.velocity)
     end
     acceleration = zeros(3, num_nodes)
-    for node in 1:num_nodes
+    for node in 1:mesh_nodes
         reference[:, node] = coords[:, node]
+    end
+    for (k, node) in enumerate(rotations.node)
+        reference[:, mesh_nodes + k] = coords[:, node]
     end
     material_params = model_params["material"]
     material_blocks = material_params["blocks"]
@@ -85,7 +95,8 @@ function SolidMechanics(params::Parameters)
             num_blocks_params,
         )
     end
-    element_block_names = Exodus.read_names(input_mesh, Block)
+    check_structural_input(model_params, element_block_names)
+    body_acceleration = parse_body_acceleration(model_params)
     materials = Vector{Solid}(undef, 0)
     kinematics = Undefined
     for element_block_name in element_block_names
@@ -148,6 +159,8 @@ function SolidMechanics(params::Parameters)
         end
         num_points = if haskey(num_int_pts_overrides, block_name)
             Int(num_int_pts_overrides[block_name])
+        elseif is_beam_block(model_params, block_name)
+            beam_num_int_pts(element_type)
         else
             default_num_int_pts(element_type)
         end
@@ -158,7 +171,27 @@ function SolidMechanics(params::Parameters)
         num_nodes_per_element = size(raw_connectivity, 2)
         connectivity = reshape(Int64.(vec(raw_connectivity)), (num_nodes_per_element, num_block_elements))
         N, dN, weights = isoparametric(element_type, num_points)
-        mass_N, mass_dN, mass_weights = mass_quadrature(element_type, num_points)
+        section = structural_section(model_params, block_name, element_type, materials[block_index])
+        beam = nothing
+        if is_beam_block(model_params, block_name)
+            mass_N, mass_dN, mass_weights = isoparametric(element_type, default_num_int_pts(element_type))
+            beam = create_beam_data(
+                BeamSection(model_params, block_name, materials[block_index]),
+                connectivity,
+                reference,
+                N,
+                dN,
+                weights,
+                mass_N,
+                mass_dN,
+                mass_weights,
+                rotations,
+            )
+            connectivity = vcat(connectivity, rotations.column[connectivity])
+            num_nodes_per_element = size(connectivity, 1)
+        else
+            mass_N, mass_dN, mass_weights = mass_quadrature(element_type, num_points)
+        end
         block_data[block_index] = ElementBlockData(
             Int64(block_id),
             element_type,
@@ -172,6 +205,8 @@ function SolidMechanics(params::Parameters)
             mass_N,
             mass_dN,
             mass_weights,
+            section,
+            beam,
         )
         material = materials[block_index]
         lattice_orientation[block_index] = if has_orientation(material)
@@ -342,6 +377,9 @@ function SolidMechanics(params::Parameters)
         create_element_value_buffers(block_data, num_nodes),
         nothing,
         restart_info !== nothing,
+        body_force_vector(block_data, materials, reference, body_acceleration),
+        body_acceleration,
+        rotations,
     )
 end
 
@@ -1256,7 +1294,8 @@ function evaluate(model::SolidMechanics, integrator::TimeIntegrator, solver::Sol
     materials = model.materials
     num_nodes = size(model.reference, 2)
     num_dofs = 3 * num_nodes
-    body_force_vector = sized_vector!(model.body_force, num_dofs)
+    body_force = sized_vector!(model.body_force, num_dofs)
+    copyto!(body_force, model.constant_body_force)
     buffers = model.value_buffers
     pattern = model.matrix_pattern
     for (block_index, block) in enumerate(model.blocks)
@@ -1276,26 +1315,40 @@ function evaluate(model::SolidMechanics, integrator::TimeIntegrator, solver::Sol
         # Function barrier: the shape function tables are static arrays whose
         # type depends on the element type, so the loop must be compiled for
         # the concrete types to avoid dynamic dispatch on every operation.
-        ok, block_energy = evaluate_block!(
-            model,
-            force_values,
-            lumped_mass_values,
-            stiffness_values,
-            mass_values,
-            block_index,
-            material,
-            density,
-            element_type,
-            N,
-            dN,
-            ip_weights,
-            mass_N,
-            mass_dN,
-            mass_weights,
-            element_block_connectivity,
-            flags,
-            Δt,
-        )
+        ok, block_energy = if block.beam !== nothing
+            evaluate_beam_block!(
+                model,
+                force_values,
+                lumped_mass_values,
+                stiffness_values,
+                mass_values,
+                block_index,
+                block.beam,
+                element_block_connectivity,
+                flags,
+            )
+        else
+            evaluate_block!(
+                model,
+                force_values,
+                lumped_mass_values,
+                stiffness_values,
+                mass_values,
+                block_index,
+                material,
+                density,
+                element_type,
+                N,
+                dN,
+                ip_weights,
+                mass_N,
+                mass_dN,
+                mass_weights,
+                element_block_connectivity,
+                flags,
+                Δt,
+            )
+        end
         ok || return nothing
         strain_energy += block_energy
     end
@@ -1310,6 +1363,9 @@ function evaluate(model::SolidMechanics, integrator::TimeIntegrator, solver::Sol
             sized_vector!(model.lumped_mass, num_dofs), buffers, buffers.lumped_mass
         )
     end
+    if flags.need_lumped_mass == true
+        lump_body_force!(body_force, model.lumped_mass, model.body_acceleration, num_mesh_nodes(model))
+    end
     # The matrices too: the quasi-static Hessian aliases the stiffness, which
     # the readers of the previous values (the tangent predictor) copy.
     if flags.compute_stiffness == true
@@ -1318,7 +1374,9 @@ function evaluate(model::SolidMechanics, integrator::TimeIntegrator, solver::Sol
     if flags.compute_mass == true
         model.mass = reduce_element_matrix!(model.mass, pattern, pattern.mass, num_dofs)
     end
-    model.body_force = body_force_vector
+    model.body_force = body_force
+    apply_follower_pressure!(model, solver, flags.compute_stiffness)
+    has_rotations(model) && add_rotational_terms!(model, integrator, flags.compute_stiffness)
     return nothing
 end
 
@@ -1562,7 +1620,7 @@ function evaluate_block!(
     density::Float64,
     element_type::ElementType,
     N::SMatrix{NN,NP,T},
-    dN::SArray{Tuple{3,NN,NP},T},
+    dN::SArray,
     ip_weights::AbstractVector{T},
     mass_N::SMatrix,
     mass_dN::SArray,
