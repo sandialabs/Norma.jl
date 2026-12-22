@@ -732,7 +732,9 @@ function anderson_stacked_step!(entries, β::Float64, depth::Int)
     end
     # An interface that entered the group later has fewer columns; the
     # stacked differences use the columns that all interfaces have.
-    n = minimum(length(entry.history.T) for entry in entries)
+    # The least-squares problem determines at most as many coefficients as the
+    # stacked trace has entries, which are six for a single beam section.
+    n = min(minimum(length(entry.history.T) for entry in entries), sum(length(entry.t) for entry in entries) + 1)
     for entry in entries
         keep_last!(entry.history, n)
     end
@@ -3568,6 +3570,8 @@ function _create_bcs(subsim::SingleDomainSimulation)
                 coupled_subsim = sim.subsims[sim.handle_by_name[coupled_subsim_name].id]
                 boundary_condition = SMCouplingSchwarzBC(subsim, coupled_subsim, input_mesh, bc_type, bc_setting_params)
                 push!(boundary_conditions, boundary_condition)
+            elseif bc_type == "Schwarz section"
+                push!(boundary_conditions, create_section_bc(subsim, input_mesh, bc_setting_params))
             elseif bc_type == "OpInf Schwarz overlap"
                 sim = subsim.parent
                 coupled_subsim_name = bc_setting_params["source"]

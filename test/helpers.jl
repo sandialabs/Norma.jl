@@ -512,3 +512,14 @@ function write_cable(path, n, L; quadratic=false)
     write_structural_mesh(path, type, coords, connectivity, [("all", axes(coords, 2)), ("ends", [1, n + 1])])
     return nothing
 end
+
+# A beam through the points position(s), s in [0, 1].
+function write_beam(path, n; quadratic=false, position=s -> [s, 0.0, 0.0])
+    parameters = reshape(collect(range(0.0, 1.0, n + 1)), 1, :)
+    connectivity = [e + a - 1 for a in 1:2, e in 1:n]
+    quadratic && ((parameters, connectivity) = quadratic_mesh(parameters, connectivity))
+    coords = reduce(hcat, [Float64.(position(s)) for s in vec(parameters)])
+    sets = [("all", collect(axes(coords, 2))), ("root", [1]), ("tip", [n + 1])]
+    write_structural_mesh(path, quadratic ? "BAR3" : "BAR2", coords, connectivity, sets)
+    return nothing
+end
