@@ -222,6 +222,8 @@ function create_rotational_nodes(
         zeros(SMatrix{3,3,Float64,9}, length(node)),
         zeros(3, length(node)),
         zeros(3, length(node)),
+        fill(one(SMatrix{3,3,Float64,9}), length(node)),
+        zeros(3, length(node)),
     )
 end
 

@@ -1,0 +1,32 @@
+reset
+create brick x 10 y 1 z 1
+volume 1 move 5 0 0
+volume 1 scheme tetmesh
+volume 1 size 0.6
+mesh volume 1
+block 1 volume 1
+block 1 element type tetra10
+block 1 name "solid"
+nodeset 1 surface with x_coord < 0.1
+nodeset 1 name "root"
+sideset 1 surface with x_coord > 9.9
+sideset 1 name "section"
+set exodus netcdf4 off
+set large exodus file on
+export mesh "solid.g" overwrite
+reset
+create vertex 10 0 0
+create vertex 20 0 0
+create curve vertex 1 2
+curve 1 interval 8
+mesh curve 1
+block 1 curve 1
+block 1 element type bar3
+block 1 name "beam"
+nodeset 1 vertex 1
+nodeset 1 name "section"
+nodeset 2 vertex 2
+nodeset 2 name "tip"
+set exodus netcdf4 off
+set large exodus file on
+export mesh "beam.g" overwrite

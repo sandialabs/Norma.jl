@@ -798,6 +798,58 @@ difference subdomains at equal steps and `relaxation: anderson` otherwise.
 | `source side set` | yes | — | partner interface surface |
 | `robin parameter` | yes | — | Robin coefficient α (positive); the two sides may use different values |
 
+### `Schwarz section`
+
+Couples one node of a [beam](model.md) to a side set of a solid, the section.
+The beam node takes the mean position and the mean rotation of the section,
+weighted with the mass matrix of the section. The mean rotation is the
+rotation of the polar decomposition of the weighted sum of the products of the
+current and reference positions of the section nodes relative to their means.
+It is exact for a rigid motion of any size, and the section stays free to
+deform otherwise. The solid receives the opposite of the force and of the
+moment that act on the beam node. They are distributed to the nodes of the
+section so that their power equals the power of that force and moment for
+every velocity of the section.
+
+```yaml
+# beam.yaml
+Schwarz section:
+  - node set: root
+    source: solid
+    source side set: ss_right
+# solid.yaml
+Schwarz section:
+  - side set: ss_right
+    source: beam
+    source node set: root
+```
+
+| Key | Required | Meaning |
+|---|---|---|
+| `source` | yes | name of the coupled subdomain |
+| `node set` | for the beam | one node of the beam |
+| `source side set` | for the beam | the section of the solid |
+| `side set` | for the solid | the section, whose nodes must not lie on one line |
+| `source node set` | for the solid | the node set of the beam |
+
+- The relaxed datum is the motion of the beam node: its displacement and its
+  rotation since the start of the stop, which must stay below 180 degrees.
+  Use `relaxation: anderson`. On a bar of length 4, half solid and half beam,
+  bending took 4 Schwarz iterations with Anderson acceleration and 55 with the
+  fixed `relaxation parameter: 0.3`, at a relative tolerance of 1e-9. With
+  tip rotations of 11 degrees per stop the example
+  `examples/nonoverlap/static-same-step/beam-solid` took 12 to 16 at a
+  relative tolerance of 1e-8. At 1e-9 it took up to 26 on Linux, and on macOS
+  (arm64) the relative update stayed between 3e-9 and 2e-7 after 13 iterations
+  of the third stop, which then reached the limit of 32.
+- `aitken scope: global` is not supported.
+- Both subdomains must be quasi-static and use the time step of the
+  controller. Dynamics, and the coupling of membranes and cables, are not
+  implemented.
+- The beam node may be away from the mean position of the section; the two are
+  then joined by a rigid arm.
+- A beam may be coupled to several sections.
+
 ### `Schwarz contact`
 
 Frictionless or tied contact enforced through Schwarz coupling. Frictionless
@@ -855,6 +907,8 @@ restart:
   and Robin-Robin): `examples/nonoverlap/dynamic-same-step/`,
   `examples/nonoverlap/static-same-step/`; the matching exchange on 2:1
   nonconforming meshes: `examples/nonoverlap/dynamic-same-step/cantilever-dn-nonconforming/`
+- Beam coupled to a solid (`Schwarz section`):
+  `examples/nonoverlap/static-same-step/beam-solid/`
 - Contact: `examples/contact/`
 - Adaptive mesh swapping: `examples/adaptive-time-stepping/`,
   `examples/ahead/`
