@@ -216,6 +216,14 @@ end
     @test Norma.is_inside(element_type, vertices, x4)[2] == false
     @test Norma.is_inside(element_type, vertices, x5)[2] == true
     @test Norma.is_inside(element_type, vertices, x6)[2] == true
+    # Points outside a face through the first vertex, where one coordinate is negative
+    for k in 1:3
+        ξ7 = [0.3, 0.3, 0.3]
+        ξ7[k] = -0.05
+        @test Norma.is_inside_parametric(element_type, ξ7) == false
+        @test Norma.is_inside(element_type, vertices, ξ7)[2] == false
+        @test Norma.is_inside(element_type, vertices, ξ7, 0.1)[2] == true
+    end
 end
 
 @testset "Hexahedron Interpolation" begin

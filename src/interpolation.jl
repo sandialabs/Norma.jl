@@ -920,12 +920,11 @@ function is_inside_parametric(element_type::ElementType, ξ::AbstractVector{Floa
     factor = 1.0 + tol
     if element_type == BAR2 || element_type == BAR3
         return -factor ≤ ξ[1] ≤ factor
-    elseif element_type == TRI3 ||
-        element_type == TRI6 ||
-        element_type == TETRA4 ||
-        element_type == TETRA10 ||
-        element_type == COMPOSITE_TETRA10
-        return sum(ξ) ≤ factor
+    elseif element_type == TRI3 || element_type == TRI6
+        return all(ξ[1:2] .≥ -tol) && ξ[1] + ξ[2] ≤ factor
+    elseif element_type == TETRA4 || element_type == TETRA10 || element_type == COMPOSITE_TETRA10
+        # All four barycentric coordinates must be nonnegative, not only 1 - sum(ξ)
+        return all(ξ[1:3] .≥ -tol) && ξ[1] + ξ[2] + ξ[3] ≤ factor
     elseif element_type == QUAD4 || element_type == QUAD9
         return all(-factor .≤ ξ[1:2] .≤ factor)
     elseif element_type == HEX8
@@ -942,8 +941,7 @@ function is_inside(element_type::ElementType, nodes::Matrix{Float64}, point::Vec
     end
     # A composite tet holds a point only when one of its sub-tetrahedra does.
     # Outside it, the composite functions extend from another sub-tetrahedron
-    # than the one the inverse map used, so the point would map elsewhere, and
-    # the sum-only test of the other simplices accepts most such points.
+    # than the one the inverse map used, so the point would map elsewhere.
     if element_type == COMPOSITE_TETRA10
         ξ, violation = composite_tetra10_parametric_point(nodes, point)
         return ξ, violation ≤ tol
