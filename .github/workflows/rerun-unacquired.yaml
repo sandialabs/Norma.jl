@@ -1,11 +1,14 @@
 name: Rerun jobs without a runner
 
 # GitHub sometimes assigns no hosted runner to a job, most often on macOS
-# (November 4, 24, and 30, 2026): the job is cancelled before any step with
-# the annotation "The job was not acquired by Runner of type hosted even after
-# multiple attempts". When every unsuccessful job of a Norma CI run failed in
-# this way, the failed jobs are rerun once. A run with any other failure is
-# left as it is, so a test failure is never retried.
+# (16 of 413 macOS jobs from October 1 to December 30, 2026, 7 of them in
+# December): the job is cancelled before any step with the annotation "The job
+# was not acquired by Runner of type hosted even after multiple attempts".
+# When every unsuccessful job of a Norma CI run failed in this way, the failed
+# jobs are rerun after a wait of 30 minutes, up to three times (attempts 2 to
+# 4 of the run). A single rerun was not enough: on December 24 and 29 the
+# rerun also found no runner. A run with any other failure is left as it is,
+# so a test failure is never retried.
 on:
   workflow_run:
     workflows: ['Norma CI']
@@ -18,10 +21,11 @@ permissions:
 jobs:
   rerun:
     if: >-
-      github.event.workflow_run.run_attempt == 1 &&
+      github.event.workflow_run.run_attempt <= 3 &&
       (github.event.workflow_run.conclusion == 'failure' ||
        github.event.workflow_run.conclusion == 'cancelled')
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Rerun the failed jobs if no runner was assigned to them
         env:
@@ -42,5 +46,6 @@ jobs:
               exit 0
             fi
           done
-          echo "Every failed job lacked a runner; rerunning them once."
+          echo "Every failed job lacked a runner; rerunning them in 30 minutes."
+          sleep 1800
           gh run rerun "$RUN_ID" --repo "$REPO" --failed

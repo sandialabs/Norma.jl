@@ -13,10 +13,15 @@ on:
       - 'docs/**'
       - '.github/workflows/documentation.yaml'
   pull_request:
-  # The full suite, daily at 07:00 UTC: midnight in Pacific Daylight Time,
-  # 23:00 of the previous day in Pacific Standard Time. Cron has no time zone.
+  # The full suite, daily. Cron is in UTC. GitHub starts scheduled runs late:
+  # from October 19 to December 30, 2026 the run set for 07:00 started 1.8 to
+  # 21.1 hours later (median 8.2), mostly between 12:00 and 18:00. In that
+  # period all 16 macOS jobs that were assigned no runner had been queued
+  # between 14:00 and 21:30, against none of 132 queued between 00:00 and
+  # 12:00. The run is set for 02:37, off the full hour, so that the median
+  # delay still puts it before 12:00.
   schedule:
-    - cron: '0 7 * * *'
+    - cron: '37 2 * * *'
   # Manual dispatch also runs the full suite.
   workflow_dispatch:
 

@@ -7,8 +7,9 @@ name: Next Julia release
 # suggestions of the input validation, was found only at the upgrade. A
 # failure here does not block anything and is not rerun.
 on:
+  # Monday 02:47 UTC, for the reason given at the schedule of ci.yaml.
   schedule:
-    - cron: '0 8 * * 1'
+    - cron: '47 2 * * 1'
   workflow_dispatch:
 
 jobs:
