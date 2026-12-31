@@ -95,15 +95,17 @@ using YAML
     avg_disp = average_components(sim.integrator.displacement)
 
     # Average axial (z) stress is the dominant component.
-    @test avg_stress[3] ≈ 1.6488216849331063e8 rtol = 1.0e-1   # tension in z
+    @test avg_stress[3] ≈ 1.6771311465800905e8 rtol = 1.0e-1   # tension in z
 
     # Lateral stresses
     # Regression values regenerated 2026-08-28 after the J2 state-commit fix
     # (plastic state used to be committed on every residual assembly instead
     # of on step acceptance; see commit_state in simulation.jl).
-    @test avg_stress[1] ≈ -104242.64952108214 rtol = 1.0e-1   # tension in z
-    @test avg_stress[2] ≈ -144103.8564794567 rtol = 1.0e-1   # tension in z
+    # Regenerated 2026-12-31 after the tetrahedral containment fix of pull
+    # request 267, which changes the transfer of the swap.
+    @test avg_stress[1] ≈ -87748.15101190221 rtol = 1.0e-1   # tension in z
+    @test avg_stress[2] ≈ -147642.1166969791 rtol = 1.0e-1   # tension in z
 
     # Average z-displacement
-    @test avg_disp[3] ≈ 0.0011991480328001718 rtol = 1.0e-5
+    @test avg_disp[3] ≈ 0.001198779103048854 rtol = 1.0e-5
 end
