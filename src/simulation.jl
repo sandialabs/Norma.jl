@@ -1405,17 +1405,13 @@ end
 function initialize(sim::MultiDomainSimulation)
     initialize_bc_projectors(sim)
     apply_ics(sim)
-    # This first snapshot (used only as apply_bcs()'s fallback while every
-    # subdomain still has a placeholder zero acceleration) is pushed for FOM
-    # subdomains only, matching existing non-restart behavior; ROM neighbors
-    # fall back to zero here exactly as they always have (see apply_bc() in
-    # schwarz.jl). The restart-only refinement pass below is what actually
-    # gives every subdomain — FOM and ROM alike — a real Schwarz-coupled
-    # snapshot to interpolate from.
+    # This first snapshot gives apply_bcs() the initial displacement and velocity
+    # of every subdomain, FOM and ROM alike, while the accelerations are still
+    # zero placeholders. Without it, the neighbor of a ROM would read a zero
+    # displacement. The refinement pass below, used on a restart, is what gives
+    # every subdomain a real Schwarz-coupled acceleration to interpolate from.
     for (subsim_index, subsim) in enumerate(sim.subsims)
-        if subsim.model isa SolidMechanics
-            save_history_snapshot(sim.controller, subsim, subsim_index)
-        end
+        save_history_snapshot(sim.controller, subsim, subsim_index)
     end
     apply_bcs(sim)
     for subsim in sim.subsims
