@@ -173,6 +173,12 @@ function apply_ics(params::Parameters, model::RomModel, integrator::TimeIntegrat
             end
         end
     end
+    # The coupling conditions are applied before initialize(integrator, ...) runs,
+    # and a neighbor that reads this subdomain rebuilds its nodal fields from the
+    # integrator state. Without the projected state here that rebuild replaces the
+    # initial displacement by zero, and the initial acceleration is then zero.
+    integrator.displacement .= model.reduced_state
+    integrator.velocity .= model.reduced_velocity
     if is_restart
         norma_log(0, :restart, "Projected restarted FOM displacement/velocity onto the reduced basis.")
     end
